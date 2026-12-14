@@ -236,14 +236,25 @@ export async function llm(call: LlmCall): Promise<LlmResult> {
   let lastError = ''
   let model = primary
 
+  // Switching vendor mid tool-loop is unsafe: the messages already contain
+  // assistant tool_calls produced by the first vendor, and some providers
+  // (Gemini) reject a functionCall that carries no signature of their own. So a
+  // cross-provider fallback is only attempted when no tool turn has happened
+  // yet in this request.
+  const hasToolTurns = call.messages.some((m) => m.role === 'assistant' && (m.tool_calls?.length ?? 0) > 0)
+
   for (let phase = 0; phase < 2; phase++) {
     let endpoint = endpointFor(call.role)
     if (phase === 1) {
       const alt = fallbackEndpoint()
+      const sameEndpoint = !alt || alt.baseUrl === endpoint.baseUrl
       // Only fall back when either the model or the endpoint actually differs;
       // otherwise phase 1 would just repeat phase 0 and burn the budget.
-      if (fallback === model && !alt) break
-      if (alt) endpoint = alt
+      if (fallback === model && sameEndpoint) break
+      if (alt && !sameEndpoint) {
+        if (hasToolTurns) break // can't hand this conversation to another vendor
+        endpoint = alt
+      }
       model = fallback
       attempts++
     }
