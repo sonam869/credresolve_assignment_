@@ -1,0 +1,284 @@
+import { config, costUsd } from './config'
+import { getFaults } from './faults'
+
+export type Role = 'system' | 'user' | 'assistant' | 'tool'
+
+export type LlmMessage = {
+  role: Role
+  content: string | null
+  tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string } }[]
+  tool_call_id?: string
+}
+
+export type LlmTool = {
+  type: 'function'
+  function: { name: string; description: string; parameters: Record<string, unknown> }
+}
+
+export type LlmCall = {
+  role: 'chat' | 'extract' | 'judge'
+  messages: LlmMessage[]
+  tools?: LlmTool[]
+  temperature?: number
+  maxTokens?: number
+  jsonSchema?: { name: string; schema: Record<string, unknown> }
+  /** Override the routed model (benchmarks and evals use this). */
+  model?: string
+  timeoutMs?: number
+}
+
+export type LlmResult = {
+  content: string | null
+  toolCalls: { id: string; name: string; args: Record<string, unknown> }[]
+  model: string
+  promptTokens: number
+  completionTokens: number
+  costUsd: number
+  latencyMs: number
+  attempts: number
+  degraded: boolean
+  error?: string
+}
+
+export class LlmUnavailable extends Error {
+  constructor(message: string, public readonly lastError?: string) {
+    super(message)
+    this.name = 'LlmUnavailable'
+  }
+}
+
+function routeModel(role: LlmCall['role'], override?: string): { primary: string; fallback: string } {
+  const primary = override ?? config.models[role]
+  const fallback = override ?? (role === 'chat' ? config.fallbackChat : config.models.extract)
+  return { primary, fallback: fallback === primary ? config.fallbackChat : fallback }
+}
+
+const RETRYABLE = new Set([408, 409, 425, 429, 500, 502, 503, 504])
+
+/**
+ * Token-bucket guard. The free provider tier enforces tokens-per-minute, so a
+ * burst of agent turns starves itself. Rather than discovering that as random
+ * 429s during a demo, we pace requests against a known budget: estimate the
+ * cost of a call, and if it would blow the window, wait for the window to roll.
+ */
+const TPM_LIMIT = Number(process.env.TPM_LIMIT ?? 7500)
+const buckets = new Map<string, { windowStart: number; used: number }>()
+
+function estimateTokens(messages: LlmMessage[], maxCompletion: number): number {
+  const chars = messages.reduce((n, m) => n + (m.content?.length ?? 0) + JSON.stringify(m.tool_calls ?? '').length, 0)
+  return Math.ceil(chars / 3.6) + maxCompletion
+}
+
+async function reserve(model: string, tokens: number) {
+  const now = Date.now()
+  let b = buckets.get(model)
+  if (!b || now - b.windowStart > 60_000) {
+    b = { windowStart: now, used: 0 }
+    buckets.set(model, b)
+  }
+  if (b.used + tokens > TPM_LIMIT) {
+    const waitFor = 60_000 - (now - b.windowStart) + 250
+    if (waitFor > 0 && waitFor < 65_000) {
+      console.log(`[llm] pacing: ${model} needs ${tokens} tokens, waiting ${Math.round(waitFor / 1000)}s for TPM window`)
+      await sleep(waitFor)
+    }
+    b = { windowStart: Date.now(), used: 0 }
+    buckets.set(model, b)
+  }
+  b.used += tokens
+}
+
+function retryAfterMs(message: string, attempt: number): number {
+  const m = message.match(/try again in ([\d.]+)\s*s/i)
+  if (m) return Math.min(Number(m[1]) * 1000 + 400, 30_000)
+  const m2 = message.match(/try again in ([\d.]+)\s*ms/i)
+  if (m2) return Math.min(Number(m2[1]) + 300, 30_000)
+  return Math.min(1200 * 2 ** attempt + Math.floor(Math.random() * 300), 30_000)
+}
+
+async function once(
+  model: string,
+  body: Record<string, unknown>,
+  timeoutMs: number,
+): Promise<{ status: number; json: any; ms: number; networkError?: string }> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  const started = Date.now()
+  try {
+    const res = await fetch(`${config.baseUrl}/chat/completions`, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${config.apiKey()}`,
+        ...(config.provider === 'openrouter'
+          ? { 'HTTP-Referer': 'https://algobridge.example', 'X-Title': 'AlgoBridge Sales Agent' }
+          : {}),
+      },
+      body: JSON.stringify({ model, ...body }),
+    })
+    const text = await res.text()
+    let json: any = null
+    try {
+      json = JSON.parse(text)
+    } catch {
+      json = { error: { message: text.slice(0, 400) } }
+    }
+    return { status: res.status, json, ms: Date.now() - started }
+  } catch (err) {
+    return {
+      status: 0,
+      json: null,
+      ms: Date.now() - started,
+      networkError: err instanceof Error ? err.message : String(err),
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/**
+ * Single entry point for every model call in the system. Centralising this is
+ * what makes retries, timeouts, fallback, cost accounting and failure injection
+ * uniform - and it is why per-interaction cost and latency are measurable.
+ */
+export async function llm(call: LlmCall): Promise<LlmResult> {
+  const faults = await getFaults()
+  const started = Date.now()
+
+  if (faults.llmDown) {
+    // Simulated provider outage: fail fast with a typed error so the caller can
+    // degrade gracefully instead of hanging the customer's turn.
+    throw new LlmUnavailable('Model provider is unavailable', 'injected outage')
+  }
+  if (faults.llmSlowMs) await sleep(faults.llmSlowMs)
+
+  const { primary, fallback } = routeModel(call.role, call.model)
+  const timeoutMs = call.timeoutMs ?? (call.role === 'chat' ? 22000 : 15000)
+
+  const body: Record<string, unknown> = {
+    messages: call.messages,
+    temperature: call.temperature ?? (call.role === 'chat' ? 0.35 : 0),
+    max_completion_tokens: call.maxTokens ?? (call.role === 'chat' ? 900 : 1200),
+  }
+  if (call.tools?.length) {
+    body.tools = call.tools
+    body.tool_choice = 'auto'
+  }
+  if (call.jsonSchema) {
+    body.response_format = {
+      type: 'json_schema',
+      json_schema: { name: call.jsonSchema.name, strict: true, schema: call.jsonSchema.schema },
+    }
+  }
+
+  let attempts = 0
+  let lastError = ''
+  let model = primary
+
+  for (let phase = 0; phase < 2; phase++) {
+    if (phase === 1) {
+      if (fallback === model) break
+      model = fallback
+      attempts++
+    }
+    for (let i = 0; i < 4; i++) {
+      attempts++
+      await reserve(model, estimateTokens(call.messages, Number(body.max_completion_tokens ?? 900)))
+      const r = await once(model, body, timeoutMs)
+      const message = r.json?.choices?.[0]?.message
+
+      if (r.status === 200 && message) {
+        const promptTokens = r.json.usage?.prompt_tokens ?? 0
+        const completionTokens = r.json.usage?.completion_tokens ?? 0
+        const toolCalls = (message.tool_calls ?? []).map((t: any) => ({
+          id: t.id ?? crypto.randomUUID(),
+          name: t.function?.name ?? '',
+          args: safeParse(t.function?.arguments),
+        }))
+        return {
+          content: message.content ?? null,
+          toolCalls,
+          model,
+          promptTokens,
+          completionTokens,
+          costUsd: costUsd(model, promptTokens, completionTokens),
+          latencyMs: Date.now() - started,
+          attempts,
+          degraded: phase === 1,
+        }
+      }
+
+      lastError =
+        r.networkError ?? r.json?.error?.message ?? `HTTP ${r.status}`
+      const retryable = r.status === 0 || RETRYABLE.has(r.status)
+      if (!retryable) break
+      if (i < 3) await sleep(retryAfterMs(lastError, i))
+    }
+  }
+
+  throw new LlmUnavailable(`Model call failed after ${attempts} attempts`, lastError)
+}
+
+function safeParse(s: string | undefined): Record<string, unknown> {
+  if (!s) return {}
+  try {
+    return JSON.parse(s)
+  } catch {
+    return { _raw: s }
+  }
+}
+
+/** Convenience wrapper for structured extraction with one repair attempt. */
+export async function llmJson<T>(
+  call: Omit<LlmCall, 'jsonSchema'> & { schema: Record<string, unknown>; name: string },
+): Promise<{ data: T | null; result: LlmResult }> {
+  const { schema, name, ...rest } = call
+  const result = await llm({ ...rest, jsonSchema: { name, schema } })
+  const parsed = result.content ? safeParseJson(result.content) : null
+  if (parsed) return { data: parsed as T, result }
+
+  const repair = await llm({
+    ...rest,
+    temperature: 0,
+    messages: [
+      ...rest.messages,
+      { role: 'assistant', content: result.content ?? '' },
+      { role: 'user', content: 'That was not valid JSON. Return only the JSON object matching the schema.' },
+    ],
+    jsonSchema: { name, schema },
+  })
+  const repaired = repair.content ? safeParseJson(repair.content) : null
+  return {
+    data: (repaired ?? null) as T | null,
+    result: {
+      ...repair,
+      promptTokens: result.promptTokens + repair.promptTokens,
+      completionTokens: result.completionTokens + repair.completionTokens,
+      costUsd: result.costUsd + repair.costUsd,
+      latencyMs: result.latencyMs + repair.latencyMs,
+      attempts: result.attempts + repair.attempts,
+    },
+  }
+}
+
+function safeParseJson(s: string): Record<string, unknown> | null {
+  const trimmed = s.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim()
+  try {
+    const v = JSON.parse(trimmed)
+    return typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : null
+  } catch {
+    const start = trimmed.indexOf('{')
+    const end = trimmed.lastIndexOf('}')
+    if (start >= 0 && end > start) {
+      try {
+        return JSON.parse(trimmed.slice(start, end + 1)) as Record<string, unknown>
+      } catch {
+        return null
+      }
+    }
+    return null
+  }
+}

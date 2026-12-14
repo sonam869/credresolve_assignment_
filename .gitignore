@@ -1,0 +1,13 @@
+node_modules/
+.next/
+out/
+.env
+.env.local
+.env*.local
+*.tsbuildinfo
+next-env.d.ts
+.pglite/
+data/*.jsonl
+evals/results/
+.DS_Store
+.tmp/
