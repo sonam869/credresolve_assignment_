@@ -239,7 +239,7 @@ export async function composeNarrative(m: Metrics): Promise<{ narrative: string;
   const res = await llm({
     role: 'judge',
     temperature: 0.3,
-    maxTokens: 1400,
+    maxTokens: 2000,
     jsonSchema: {
       name: 'management_report',
       schema: {
@@ -267,7 +267,7 @@ ${JSON.stringify(slim, null, 1)}
 Business context: target is 22% of leads to a booked counselling session and 31% of those to admission. The AI agent is expected to keep ungrounded-answer rate under 2%.
 
 Write:
-1. "narrative": 150-220 words in three short paragraphs. (a) the single most important thing in this data, with the number that proves it. (b) the biggest problem, including anything suspicious - stalled follow-ups, a dominant objection, a funnel step that stopped converting, latency or cost drift. (c) what the pattern implies about demand or pitch.
+1. "narrative": three short paragraphs, maximum 170 words in total. Be economical - a clipped sentence is worse than a shorter one. (a) the single most important thing in this data, with the number that proves it. (b) the biggest problem, including anything suspicious - stalled follow-ups, a dominant objection, a funnel step that stopped converting, latency or cost drift. (c) what the pattern implies about demand or pitch.
 2. "actions": 3-5 imperative recommendations, each specific enough to start today and each naming the metric it should move. No generic advice like "improve engagement".`,
       },
     ],
@@ -282,11 +282,25 @@ Write:
   } catch {
     narrative = res.content ?? ''
   }
+  // A completion that ran out of budget mid-sentence must not be published as
+  // if it were finished prose.
+  narrative = trimToSentence(narrative)
   if (!narrative) {
     narrative = `No narrative was generated for this window. Raw metrics: ${JSON.stringify(slim).slice(0, 400)}`
     actions = ['Investigate why the narrative step failed before trusting this report.']
   }
   return { narrative, actions, costUsd: res.costUsd, model: res.model }
+}
+
+/** Drops a trailing partial sentence, keeping complete ones. */
+export function trimToSentence(text: string): string {
+  const t = text.trim()
+  if (!t) return t
+  if (/[.!?]$/.test(t)) return t
+  const cut = Math.max(t.lastIndexOf('. '), t.lastIndexOf('! '), t.lastIndexOf('? '))
+  if (cut > t.length * 0.5) return t.slice(0, cut + 1)
+  const lastSpace = t.lastIndexOf(' ')
+  return lastSpace > 0 ? t.slice(0, lastSpace) + '.' : t
 }
 
 export async function generateDailyReport(dateISO?: string) {

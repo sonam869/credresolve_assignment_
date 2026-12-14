@@ -105,7 +105,7 @@ export default function Chat() {
   return (
     <div className="paper min-h-screen">
       <div className="mx-auto flex min-h-screen max-w-[1080px] flex-col px-[var(--space-s)] md:px-[var(--space-l)]">
-        <header className="flex items-baseline justify-between gap-[var(--space-s)] border-b border-[var(--paper-line)] py-[var(--space-m)]">
+        <header className="flex flex-wrap items-center justify-between gap-[var(--space-2xs)] border-b border-[var(--paper-line)] py-[var(--space-m)]">
           <div>
             <div className="flex items-baseline gap-[var(--space-2xs)]">
               <span
@@ -120,30 +120,53 @@ export default function Chat() {
             </p>
           </div>
           <div className="flex items-center gap-[var(--space-2xs)]">
-            <span className="tag" style={{ borderColor: 'var(--paper-line)', color: 'var(--paper-ink-2)' }}>
-              stage {stage}
+            {/* .tag sets display itself, so the responsive hide needs a wrapper */}
+            <span className="hidden sm:inline-flex">
+              <span className="tag" style={{ borderColor: 'var(--paper-line)', color: 'var(--paper-ink-2)' }}>
+                stage {stage}
+              </span>
             </span>
-            <button className="btn" onClick={reset} type="button">
+            <button
+              className="btn whitespace-nowrap text-[0.75rem]"
+              onClick={reset}
+              type="button"
+              aria-label="Start a new conversation"
+            >
               new chat
             </button>
           </div>
         </header>
 
         <div className="grid flex-1 grid-cols-1 gap-[var(--space-l)] py-[var(--space-m)] md:grid-cols-[1fr_270px]">
-          <div className="flex min-h-[62vh] flex-col">
-            <div ref={listRef} className="flex-1 space-y-[var(--space-s)] overflow-y-auto pr-[var(--space-2xs)]">
+          <div className="flex min-h-[54vh] flex-col">
+            <div
+              ref={listRef}
+              className="flex flex-1 flex-col space-y-[var(--space-s)] overflow-y-auto pr-[var(--space-2xs)]"
+            >
               {turns.length === 0 && (
-                <div className="max-w-[560px]">
-                  <p className="text-[var(--step--1)] mb-[var(--space-xs)]" style={{ color: 'var(--paper-ink-2)' }}>
-                    Ask anything about the programmes — fees, eligibility, EMI, or how we compare. Every number you see
-                    is checked against the live catalogue before it reaches you.
-                  </p>
-                  <div className="flex flex-wrap gap-[var(--space-2xs)]">
+                <div className="flex flex-1 flex-col justify-center">
+                  <div className="max-w-[560px]">
+                    <p className="mb-[var(--space-xs)] text-[var(--step-1)] leading-[1.4]">
+                      Tell me where you are in your career and what you want next. I will tell you which programme fits,
+                      what it costs, and what it will not do for you.
+                    </p>
+                    <ol className="mb-[var(--space-m)] space-y-[3px] font-mono text-[0.6875rem]" style={{ color: 'var(--paper-ink-2)' }}>
+                      <li>— every fee is checked against the live catalogue before it reaches you</li>
+                      <li>— no placement or salary is ever promised, because we cannot guarantee one</li>
+                      <li>— if you ask us to stop, we stop, permanently, on every channel</li>
+                    </ol>
+                    <div className="flex flex-wrap gap-[var(--space-2xs)]">
                     {OPENERS.map((o) => (
-                      <button key={o} className="btn" type="button" onClick={() => send(o)}>
-                        {o}
-                      </button>
-                    ))}
+                        <button
+                          key={o}
+                          className="btn w-full justify-start whitespace-normal text-left sm:w-auto"
+                          type="button"
+                          onClick={() => send(o)}
+                        >
+                          {o}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
               )}

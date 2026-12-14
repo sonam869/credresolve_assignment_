@@ -211,11 +211,21 @@ export async function llm(call: LlmCall): Promise<LlmResult> {
         }
       }
 
-      lastError =
-        r.networkError ?? r.json?.error?.message ?? `HTTP ${r.status}`
-      const retryable = r.status === 0 || RETRYABLE.has(r.status)
+      lastError = r.networkError ?? r.json?.error?.message ?? `HTTP ${r.status}`
+
+      // Providers reject a schema-constrained generation that fails validation
+      // with a 400. That is a sampling accident, not a malformed request, so we
+      // retry - and after the first such failure we relax to plain JSON mode,
+      // which cannot fail this way. The caller's parser handles the shape.
+      const schemaRejected = r.status === 400 && /validate JSON|failed_generation|json_schema/i.test(lastError)
+      if (schemaRejected && 'response_format' in body) {
+        body.response_format = { type: 'json_object' }
+        delete body.json_schema_retry
+      }
+
+      const retryable = r.status === 0 || RETRYABLE.has(r.status) || schemaRejected
       if (!retryable) break
-      if (i < 3) await sleep(retryAfterMs(lastError, i))
+      if (i < 3) await sleep(schemaRejected ? 150 : retryAfterMs(lastError, i))
     }
   }
 

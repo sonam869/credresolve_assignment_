@@ -10,6 +10,16 @@ export const dynamic = 'force-dynamic'
 
 const inr = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN')
 
+/** Truncates on a sentence or word boundary - never mid-word. */
+function clip(text: string, max: number): string {
+  if (text.length <= max) return text
+  const cut = text.slice(0, max)
+  const lastStop = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('? '), cut.lastIndexOf('! '))
+  if (lastStop > max * 0.45) return cut.slice(0, lastStop + 1)
+  const lastSpace = cut.lastIndexOf(' ')
+  return cut.slice(0, lastSpace > 0 ? lastSpace : max) + '…'
+}
+
 function ago(d: Date | null) {
   if (!d) return '—'
   const mins = Math.round((Date.now() - d.getTime()) / 60000)
@@ -52,13 +62,16 @@ export default async function Dashboard() {
       </div>
 
       <div className="mt-[var(--space-m)] grid gap-[var(--space-m)] lg:grid-cols-[1.15fr_1fr]">
-        <section>
+        <section className="min-w-0">
           <SectionHead title="Funnel" note="reach reconstructed per lead" />
           <div className="panel px-[var(--space-s)] py-[var(--space-xs)]">
             {metrics.funnel.map((f) => (
-              <div key={f.stage} className="grid grid-cols-[110px_1fr_58px_52px] items-center gap-[var(--space-2xs)] py-[3px]">
+              <div
+                key={f.stage}
+                className="grid grid-cols-[1fr_44px] items-center gap-[var(--space-2xs)] py-[3px] sm:grid-cols-[132px_1fr_52px_48px]"
+              >
                 <span className="text-[var(--step--1)] text-[var(--ink-2)]">{f.label}</span>
-                <div className="h-[9px]" style={{ background: 'var(--surface-2)' }}>
+                <div className="hidden h-[9px] sm:block" style={{ background: 'var(--surface-2)' }}>
                   <div
                     className="h-full"
                     style={{
@@ -68,17 +81,17 @@ export default async function Dashboard() {
                   />
                 </div>
                 <span className="num text-right text-[var(--step--1)]">{f.count}</span>
-                <span className="num text-right text-[0.6875rem] text-[var(--ink-3)]">
+                <span className="hidden text-right text-[0.6875rem] text-[var(--ink-3)] sm:block num">
                   {f.conversionFromPrevious === null ? '—' : `${f.conversionFromPrevious}%`}
                 </span>
               </div>
             ))}
           </div>
 
-          <div className="mt-[var(--space-m)] grid grid-cols-2 gap-[var(--space-2xs)]">
-            <div className="panel px-[var(--space-xs)] py-[var(--space-xs)]">
+          <div className="mt-[var(--space-m)] grid grid-cols-1 gap-[var(--space-2xs)] sm:grid-cols-2">
+            <div className="panel overflow-hidden px-[var(--space-xs)] py-[var(--space-xs)]">
               <p className="eyebrow">objections raised</p>
-              <table className="data mt-[var(--space-3xs)]">
+              <table className="data mt-[var(--space-3xs)] table-fixed">
                 <tbody>
                   {metrics.objections.slice(0, 6).map((o) => (
                     <tr key={o.code}>
@@ -98,9 +111,9 @@ export default async function Dashboard() {
                 </tbody>
               </table>
             </div>
-            <div className="panel px-[var(--space-xs)] py-[var(--space-xs)]">
+            <div className="panel overflow-hidden px-[var(--space-xs)] py-[var(--space-xs)]">
               <p className="eyebrow">product demand</p>
-              <table className="data mt-[var(--space-3xs)]">
+              <table className="data mt-[var(--space-3xs)] table-fixed">
                 <tbody>
                   {metrics.productDemand.slice(0, 6).map((p) => (
                     <tr key={p.product}>
@@ -140,14 +153,13 @@ export default async function Dashboard() {
           </div>
         </section>
 
-        <section>
+        <section className="min-w-0">
           <SectionHead title="Latest automated report" note={report ? report.reportDate : 'none yet'} />
           <div className="panel px-[var(--space-s)] py-[var(--space-xs)]">
             {report ? (
               <>
                 <p className="whitespace-pre-wrap text-[var(--step--1)] leading-[1.55] text-[var(--ink-2)]">
-                  {report.narrative.slice(0, 620)}
-                  {report.narrative.length > 620 ? '…' : ''}
+                  {clip(report.narrative, 620)}
                 </p>
                 <div className="rule mt-[var(--space-xs)] pt-[var(--space-2xs)]">
                   <p className="eyebrow">recommended actions</p>

@@ -100,7 +100,7 @@ export function SectionHead({ title, note }: { title: string; note?: string }) {
   return (
     <div className="mb-[var(--space-2xs)] flex items-baseline justify-between gap-[var(--space-s)]">
       <h2 className="text-[var(--step-1)]">{title}</h2>
-      {note && <span className="eyebrow">{note}</span>}
+      {note && <span className="eyebrow hidden sm:inline">{note}</span>}
     </div>
   )
 }

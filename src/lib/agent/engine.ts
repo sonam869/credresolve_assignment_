@@ -3,11 +3,12 @@ import { getDb, schema } from '@/db/client'
 import { config, costUsd } from '../config'
 import { llm, LlmUnavailable, type LlmMessage } from '../llm'
 import { getFaults, type Faults } from '../faults'
-import { retrieve } from '../rag'
+import { moneyTokens, retrieve } from '../rag'
 import { runTool, toolDefs, type ToolContext } from './tools'
 import { buildRepairPrompt, buildSystemPrompt, type PromptContext } from './prompt'
 import { allowedSummary, checkGrounding, stripUngrounded } from './grounding'
 import { isTerminal, nextStage, type Stage } from './stages'
+import { extractAndRecord } from './extract'
 
 export type TurnResult = {
   reply: string
@@ -127,6 +128,17 @@ export async function runTurn(input: {
     allowedPercents: new Set<string>(),
     toolLog: [],
   }
+
+  // The allow-list is the set of sources the agent may quote from: figures
+  // returned by tools, figures in the retrieved knowledge-base chunks (equally
+  // authoritative - same versioned source), and figures the customer stated
+  // themselves. Echoing "my budget is 50,000" is not a hallucination.
+  for (const r of retrieved) {
+    for (const t of moneyTokens(r.content)) if (t.startsWith('amt')) ctx.allowedFigures.add(t)
+    for (const m of r.content.matchAll(/(\d{1,3})\s*%/g)) ctx.allowedPercents.add(m[1])
+  }
+  for (const t of moneyTokens(input.message)) if (t.startsWith('amt')) ctx.allowedFigures.add(t)
+  for (const m of input.message.matchAll(/(\d{1,3})\s*%/g)) ctx.allowedPercents.add(m[1])
 
   // Anything already stated in this conversation stays citable, so the agent
   // does not get amnesia about a fee it quoted three messages ago.
@@ -269,7 +281,6 @@ export async function runTurn(input: {
     toolCalls: ctx.toolLog.length ? ctx.toolLog : null,
   })
 
-  const [after] = await db.select().from(schema.leads).where(eq(schema.leads.id, input.leadId)).limit(1)
   const latencyMs = Date.now() - started
 
   await db.insert(schema.turns).values({
@@ -289,6 +300,37 @@ export async function runTurn(input: {
     error: errorMessage ?? null,
   })
 
+  // Deterministic bookkeeping, deliberately outside the conversation loop so a
+  // busy model cannot forget to record why it lost (or won) the lead.
+  let extractCost = 0
+  if (!degraded) {
+    try {
+      const ex = await extractAndRecord({
+        leadId: input.leadId,
+        conversationId: input.conversationId,
+        userMessage: input.message,
+        reply,
+      })
+      extractCost = ex.costUsd
+      if (ex.costUsd > 0) {
+        await db.insert(schema.turns).values({
+          conversationId: input.conversationId,
+          leadId: input.leadId,
+          role: 'extract',
+          model: config.models.extract,
+          promptTokens: 0,
+          completionTokens: 0,
+          costUsd: ex.costUsd.toFixed(8),
+          latencyMs: 0,
+          toolCalls: [],
+          grounded: true,
+        })
+      }
+    } catch (err) {
+      console.error('[agent] extraction failed:', err instanceof Error ? err.message : err, (err as { lastError?: string })?.lastError ?? '')
+    }
+  }
+
   await db
     .update(schema.leads)
     .set({
@@ -297,6 +339,8 @@ export async function runTurn(input: {
       updatedAt: new Date(),
     })
     .where(eq(schema.leads.id, input.leadId))
+
+  const [after] = await db.select().from(schema.leads).where(eq(schema.leads.id, input.leadId)).limit(1)
 
   await db
     .update(schema.conversations)
@@ -315,7 +359,7 @@ export async function runTurn(input: {
     escalated: after?.stage === 'escalated',
     optedOut: Boolean(after?.optedOut),
     latencyMs,
-    costUsd: cost,
+    costUsd: cost + extractCost,
     model,
     error: errorMessage,
     retrieved: retrieved.map((r) => r.docId),

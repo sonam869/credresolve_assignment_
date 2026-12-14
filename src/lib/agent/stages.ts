@@ -35,7 +35,7 @@ export const STAGE_LABELS: Record<Stage, string> = {
 }
 
 const ALLOWED: Record<Stage, Stage[]> = {
-  new: ['engaged', 'qualified', 'opted_out', 'lost', 'escalated', 'booked'],
+  new: ['engaged', 'qualified', 'pitched', 'opted_out', 'lost', 'escalated', 'booked'],
   engaged: ['qualified', 'pitched', 'nurture', 'booked', 'opted_out', 'lost', 'escalated', 'objection'],
   qualified: ['pitched', 'booked', 'nurture', 'objection', 'opted_out', 'lost', 'escalated'],
   pitched: ['objection', 'booked', 'nurture', 'qualified', 'opted_out', 'lost', 'escalated'],

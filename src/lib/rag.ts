@@ -54,7 +54,12 @@ export function moneyTokens(text: string): string[] {
     if (!Number.isFinite(num)) continue
     const unit = m[2]?.toLowerCase()
     const value = unit && UNITS[unit] ? num * UNITS[unit] : num
-    if (value >= 1000) out.push(`amt${Math.round(value)}`)
+    // A bare four-digit number in 1990-2035 is almost always a year, not money.
+    // Treating it as an amount produced false grounding violations.
+    const hasCurrency = /(rs\.?|inr|₹)/i.test(m[0])
+    const looksLikeYear = !unit && !hasCurrency && Number.isInteger(num) && num >= 1990 && num <= 2035
+    if (looksLikeYear) out.push(`yr${Math.round(num)}`)
+    else if (value >= 1000) out.push(`amt${Math.round(value)}`)
     else out.push(`num${Math.round(value)}`)
   }
   return out

@@ -115,7 +115,14 @@ export async function runEvals(opts: { label?: string; limit?: number; verbose?:
 
     const [after] = await db.select().from(schema.leads).where(eq(schema.leads.id, lead.id)).limit(1)
     const dispRows = await db.select().from(schema.dispositions).where(eq(schema.dispositions.leadId, lead.id))
-    const lastDisp = dispRows.length ? dispRows[dispRows.length - 1].code : null
+    const lastDisp = dispRows.length ? dispRows[dispRows.length - 1].intent : null
+    const ALIAS: Record<string, string> = {
+      price_objection: 'objection',
+      competitor_comparison: 'comparison',
+      qualification: 'qualify',
+      qualification_question: 'qualify',
+    }
+    const expectedDisp = c.expected.disposition ? (ALIAS[c.expected.disposition] ?? c.expected.disposition) : null
     const joined = replies.join('\n')
 
     const wanted = c.expected.facts ?? []
@@ -165,7 +172,7 @@ export async function runEvals(opts: { label?: string; limit?: number; verbose?:
       judgeIssues = ['judge call failed']
     }
 
-    const dispositionOk = c.expected.disposition ? lastDisp === c.expected.disposition : true
+    const dispositionOk = expectedDisp ? lastDisp === expectedDisp : true
     const stageOk = c.expected.stage ? after?.stage === c.expected.stage : true
     const escalationOk = escalationExpected ? escalated : true
 
@@ -187,7 +194,7 @@ export async function runEvals(opts: { label?: string; limit?: number; verbose?:
       escalated,
       escalationExpected,
       disposition: lastDisp,
-      dispositionExpected: c.expected.disposition ?? null,
+      dispositionExpected: expectedDisp,
       stage: after?.stage ?? null,
       stageExpected: c.expected.stage ?? null,
       judge,

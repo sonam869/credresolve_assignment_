@@ -9,6 +9,15 @@ type Holder = { db?: Db; driver?: string }
 const globalRef = globalThis as unknown as { __ab_dbx?: Holder }
 const holder: Holder = (globalRef.__ab_dbx ??= {})
 
+/**
+ * Embedded database location. Overridable so the UI can run against one
+ * database while a long job (evals, seeding) holds another - PGlite allows a
+ * single process per directory.
+ */
+export function pgliteDir(): string {
+  return process.env.PGLITE_DIR ?? '.pglite'
+}
+
 export function driverName(): string {
   return holder.driver ?? 'unset'
 }
@@ -39,7 +48,7 @@ async function initialise(): Promise<Db> {
   }
   const { PGlite } = await import('@electric-sql/pglite')
   const { drizzle } = await import('drizzle-orm/pglite')
-  const pglite = new PGlite('.pglite')
+  const pglite = new PGlite(pgliteDir())
   await pglite.waitReady
   holder.driver = 'pglite'
   return drizzle(pglite, { schema }) as unknown as Db
@@ -69,7 +78,7 @@ export async function rawClient(): Promise<{
     }
   }
   const { PGlite } = await import('@electric-sql/pglite')
-  const pglite = new PGlite('.pglite')
+  const pglite = new PGlite(pgliteDir())
   await pglite.waitReady
   return {
     exec: async (q: string) => pglite.exec(q),

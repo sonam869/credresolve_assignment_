@@ -173,28 +173,6 @@ export const toolDefs = [
   {
     type: 'function' as const,
     function: {
-      name: 'log_disposition',
-      description: 'Record the outcome of this interaction for reporting.',
-      parameters: {
-        type: 'object',
-        properties: {
-          intent: {
-            type: 'string',
-            enum: ['enquiry', 'pricing', 'comparison', 'objection', 'booking', 'opt_out', 'policy_question', 'qualify', 'enroll', 'support'],
-          },
-          objections: { type: 'array', items: { type: 'string' } },
-          productsDiscussed: { type: 'array', items: { type: 'string' } },
-          nextStep: { type: 'string' },
-          summary: { type: 'string' },
-        },
-        required: ['intent'],
-        additionalProperties: false,
-      },
-    },
-  },
-  {
-    type: 'function' as const,
-    function: {
       name: 'schedule_follow_up',
       description: 'Schedule future outreach when the customer names a time or a clear next step exists.',
       parameters: {
@@ -578,40 +556,6 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
             note: `Tell the customer a human advisor will follow up within ${sla}. Stop selling in this thread.`,
           },
         }
-        break
-      }
-
-      case 'log_disposition': {
-        const intent = String(args.intent ?? 'enquiry')
-        const objectionsList = Array.isArray(args.objections) ? (args.objections as string[]) : []
-        await db.insert(schema.dispositions).values({
-          leadId: ctx.leadId,
-          conversationId: ctx.conversationId,
-          code: deriveDisposition(intent, objectionsList),
-          intent,
-          confidence: 0.8,
-          objections: objectionsList,
-          productsDiscussed: Array.isArray(args.productsDiscussed) ? (args.productsDiscussed as string[]) : [],
-          nextStep: typeof args.nextStep === 'string' ? args.nextStep : null,
-          summary: typeof args.summary === 'string' ? args.summary : '',
-        })
-        const rows = await db.select().from(schema.leads).where(eq(schema.leads.id, ctx.leadId)).limit(1)
-        const lead = rows[0]
-        if (lead) {
-          const memory = {
-            ...lead.memory,
-            objections: Array.from(new Set([...(lead.memory.objections ?? []), ...objectionsList])),
-            productsDiscussed: Array.from(
-              new Set([...(lead.memory.productsDiscussed ?? []), ...((args.productsDiscussed as string[]) ?? [])]),
-            ),
-          }
-          const proposed = proposeStage(lead.stage as Stage, intent, objectionsList.length > 0)
-          await db
-            .update(schema.leads)
-            .set({ memory, updatedAt: new Date(), ...(proposed ? { stage: proposed } : {}) })
-            .where(eq(schema.leads.id, ctx.leadId))
-        }
-        result = { ok: true, data: { logged: true, intent } }
         break
       }
 
