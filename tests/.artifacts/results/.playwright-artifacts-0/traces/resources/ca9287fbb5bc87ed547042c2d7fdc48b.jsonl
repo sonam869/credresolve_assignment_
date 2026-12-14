@@ -1,3 +1,0 @@
-{"type":"receive","time":1797261492182.333,"opcode":1,"data":"{\"action\":\"sync\",\"hash\":\"34808da4680e73b9\",\"errors\":[],\"warnings\":[],\"versionInfo\":{\"staleness\":\"stale-major\",\"expected\":\"16.5.1\",\"installed\":\"15.5.29\"},\"debug\":{},\"devIndicator\":{\"disabledUntil\":0},\"devToolsConfig\":{}}"}
-{"type":"send","time":1797261492183.187,"opcode":1,"data":"{\"event\":\"client-success\",\"clientId\":1797261492168}"}
-{"type":"receive","time":1797261492195.132,"opcode":1,"data":"{\"action\":\"isrManifest\",\"data\":{\"/\":true}}"}
