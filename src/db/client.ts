@@ -15,7 +15,11 @@ const holder: Holder = (globalRef.__ab_dbx ??= {})
  * single process per directory.
  */
 export function pgliteDir(): string {
-  return process.env.PGLITE_DIR ?? '.pglite'
+  // An empty string is not "unset": `PGLITE_DIR=` in a .env silently opened a
+  // throwaway in-memory database per process, which looks like working
+  // migrations and an empty app.
+  const dir = process.env.PGLITE_DIR?.trim()
+  return dir ? dir : '.pglite'
 }
 
 export function driverName(): string {

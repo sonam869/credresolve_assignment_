@@ -7,7 +7,7 @@ hurt in a real deployment.
 
 | Gap | Why it matters | What it needs |
 |---|---|---|
-| **No auth on `/ops`** | Anyone with the URL can read every lead and trigger sends | Session auth + role separation (operator vs. admin) |
+| **Single shared operator token** | One token protects `/ops` and the privileged APIs; it cannot distinguish an operator from an admin, and it is not per-user | Real session auth with roles, and audit of who triggered what |
 | **Consent is per channel, not per purpose** | "Email me about the scholarship" is not consent for a re-engagement drip | Purpose-scoped consent records with expiry |
 | **No rate limit on `/api/chat`** | A public widget is a denial-of-wallet attack surface | Per-IP and per-lead token budgets |
 | **Email is simulated** unless a Resend key is set | The demo honestly reports "delivered to outbox", but that is not a live channel | Provider keys, bounce/complaint handling, suppression list |
@@ -33,7 +33,7 @@ hurt in a real deployment.
 ## 4. Engineering debt I would clear first
 
 1. **Split `tools.ts`.** One 700-line file holding declarations and executors is fine at 12 tools and painful at 30. Executors should be individually testable without a live model.
-2. **Unit tests.** There are none. The eval harness covers behaviour end to end, but the pricing policy, stage machine, and consent logic deserve direct tests — those are the pieces where a silent regression is dangerous.
+2. **Unit tests.** There are none. There are 40 Playwright end-to-end tests (`tests/`) and a 22-case eval harness, but no unit tests: the discount policy, the stage transition table and the consent checks deserve direct tests, because those are where a silent regression is dangerous. The audit pass that found the grounding regression proves the point.
 3. **A proper migration strategy for the knowledge base.** Right now editing a price means adding a versioned chunk. It should be an admin surface with a change history and an effective date, because sales ops edits pricing, not engineers.
 4. **Streaming responses.** Turns are 1.5–4s. A typing stream would materially improve perceived speed on the customer surface.
 5. **p95 latency.** Driven by the review pass and occasional TPM pacing. Fixes: cache the system prompt prefix, run retrieval concurrently with the first model call, and cap the tool loop more aggressively.

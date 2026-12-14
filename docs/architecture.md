@@ -48,7 +48,7 @@ One deployable. No microservices, no queue. For a five-day build with a live dem
 
 1. **Persist and load.** The user message is written first, so nothing is lost if the model call fails. Then the lead, the open conversation, the last 10 messages, and the last exchange of any *previous* conversation are loaded — that last part is what makes a returning customer feel recognised.
 2. **Retrieve.** Top 2 knowledge-base chunks for the incoming message, injected into the prompt with their `docId`s.
-3. **Reason and act.** The model gets 12 typed tools. It loops up to 4 rounds: call tool → observe result → decide. Every tool result is parsed for rupee figures and percentages, which are added to a per-turn allow-list.
+3. **Reason and act.** The model gets 11 typed tools. It loops up to 4 rounds: call tool → observe result → decide. Every tool result is parsed for rupee figures and percentages, which are added to a per-turn allow-list.
 4. **Ground.** Every figure in the drafted reply is checked against that allow-list. If any figure was never returned by a tool, one repair pass is attempted with the allow-list spelled out; if that still fails, offending sentences are stripped. The turn is recorded as `grounded=false, repaired=true`.
 5. **Persist.** The reply, the tool calls, the cost, the latency and the grounding verdict are all written. The lead's stage is changed only through the transition table.
 6. **Trace.** One `turns` row per turn: model, tokens, cost, latency, tools, grounding outcome, error.
@@ -72,12 +72,12 @@ The trade-off: no semantic generalisation. A customer asking about "career chang
 
 ## Data model
 
-15 tables. The four that carry the design:
+16 tables. The four that carry the design:
 
 | Table | Purpose |
 |---|---|
 | `leads` | Funnel stage, qualification, memory, consent, opt-out, next action |
-| `turns` | Every model call: model, tokens, cost, latency, tools, grounding verdict |
+| `turns` | Every model call: model, tokens, cost, latency, tools, grounding verdict (one row for the agent turn, one for the post-turn extraction) |
 | `kb_chunks` | Versioned knowledge base with stable citation ids |
 | `follow_ups` | Every outreach decision, its reason, status and blocked reason |
 
@@ -104,5 +104,6 @@ The pattern: **the customer gets one honest sentence, the operator gets a record
 
 - **No queue or worker.** Cron + Postgres is sufficient at demo scale, and a queue that is misconfigured at 9am on demo day is worse than no queue.
 - **No vector database.** See above.
+- **No per-channel consent matrix beyond email / WhatsApp / phone.** A real deployment needs purpose-scoped consent with expiry; see `docs/limitations.md`.
 - **No voice pipeline.** It would consume a day and add a failure surface that does not strengthen the story.
 - **No auth on the operator console.** Out of scope for a demo, and stated as a limitation rather than half-built.

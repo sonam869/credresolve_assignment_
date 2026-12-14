@@ -20,18 +20,13 @@ test.describe('accessibility basics', () => {
     })
   }
 
-  test('dashboard /ops has exactly one <h1> (known application bug)', async ({ page }) => {
-    // Recorded, not fixed: src/app/ops/page.tsx starts at the Stat grid and
-    // src/components/Shell.tsx renders "AlgoBridge" in a <span>, so the
-    // dashboard ships with zero <h1> elements.
-    test.fail(
-      true,
-      'KNOWN APP BUG: /ops renders no <h1> (Shell.tsx:26-28 uses a <span> for "AlgoBridge"; ops/page.tsx:45-46 starts at the Stat grid)',
-    )
+  test('dashboard /ops has exactly one <h1>', async ({ page }) => {
+    // This was a recorded bug: /ops started at the Stat grid and the wordmark
+    // was a <span>, so the dashboard shipped with zero <h1> elements. Fixed by
+    // giving the dashboard a real heading.
     await open(page, '/ops')
-    // Short timeout: this assertion is known to fail, so there is no point
-    // waiting the default 10s to prove it.
-    await expect(page.locator('h1'), '/ops <h1> count').toHaveCount(1, { timeout: 2_000 })
+    await expect(page.locator('h1'), '/ops <h1> count').toHaveCount(1)
+    await expect(page.locator('h1').first()).toBeVisible()
   })
 
   for (const route of ROUTES) {

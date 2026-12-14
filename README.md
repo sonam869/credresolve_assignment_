@@ -36,6 +36,10 @@ No database server required: with `DATABASE_URL` empty the app runs on an embedd
 Postgres (PGlite) on disk. Set `DATABASE_URL` to a Neon/Supabase connection string
 for a hosted deployment.
 
+The operator surface (`/ops` and the privileged APIs) is behind `OPS_TOKEN` using HTTP
+Basic auth: any username, password = token. Unset in production it returns **503**
+rather than going public; unset in development it is open so tests can run.
+
 > **PGlite is single-process.** Stop the dev server before running `npm run db:seed`,
 > `npm run eval`, or the cron scripts locally, or use a real Postgres.
 
@@ -58,25 +62,31 @@ npm run followups      # one pass of the autonomous follow-up engine (--dry to p
 npm run report         # generate and deliver the daily management report
 npm run eval           # 22-case evaluation suite with a regression gate (non-zero exit on fail)
 npm run bench          # model benchmark across 3 candidates
+npm run test:e2e       # Playwright suite: routes, API contract, chat UI, a11y, responsive
 npm run typecheck
 ```
 
 ## Design decisions worth defending
 
-1. **The grounding gate.** Every rupee figure and percentage must trace to a tool
-   result in the same turn, or the turn is repaired and then stripped. A prompt
-   instruction is a request; this is a check with a consequence. It also makes
-   hallucination rate a measured number rather than a claim.
-2. **BM25 over embeddings.** Price and policy questions are exact-value lookups.
+1. **The grounding gate.** Every rupee figure and percentage the agent states must
+   come from a source we control — a tool result, a retrieved knowledge-base chunk,
+   or an earlier claim of its own. Customer-typed numbers are deliberately *excluded*,
+   so "my friend got 35% off" can never authorise the agent to offer 35%. Anything
+   unsourced is repaired once, then stripped. A prompt instruction is a request; this
+   is a check with a consequence, and it makes hallucination rate a measured number.
+2. **A separate policy gate.** No source authorises a discount above the ceiling, a
+   placement guarantee or a salary figure, so those are checked lexically on every
+   turn (`src/lib/agent/policy.ts`) rather than left to the model's discretion.
+3. **BM25 over embeddings.** Price and policy questions are exact-value lookups.
    Money-aware tokenisation gets `2.49 lakh` → `amt249000` so the common phrasing
    retrieves the right chunk. No embedding dependency on the hot path.
-3. **Bookkeeping is not a conversation skill.** Dispositions and qualification come
+4. **Bookkeeping is not a conversation skill.** Dispositions and qualification come
    from a deterministic post-turn extraction step, not from the chat model
    remembering to call a tool. It failed that way exactly once, which is why.
-4. **The model proposes, the server decides.** Stage changes, discount ceilings,
+5. **The model proposes, the server decides.** Stage changes, discount ceilings,
    consent and cancellation are all enforced server-side through typed tools and a
    transition table.
-5. **Failures are switchable.** Every required failure mode can be injected from the
+6. **Failures are switchable.** Every required failure mode can be injected from the
    console, because a demo that only works when nothing breaks is not a demo.
 
 ## Documentation
@@ -92,4 +102,5 @@ npm run typecheck
 
 Next.js 15 (App Router) · TypeScript · Postgres + Drizzle (Neon or embedded PGlite) ·
 OpenAI-compatible model API behind a swappable adapter · Tailwind.
-Single deployable, two crons, one external dependency.
+Single deployable, two crons, two external dependencies (a model API and, optionally, an email
+provider).

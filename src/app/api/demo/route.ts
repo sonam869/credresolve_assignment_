@@ -18,7 +18,8 @@ export async function POST(req: Request) {
     }
     return NextResponse.json({ error: 'unknown action' }, { status: 400 })
   } catch (err) {
-    console.error('[api/demo]', err)
-    return NextResponse.json({ error: err instanceof Error ? err.message : 'failed' }, { status: 500 })
+    const ref = crypto.randomUUID().slice(0, 8)
+    console.error(`[api/demo] ref=${ref}`, err)
+    return NextResponse.json({ error: 'demo_failed', ref }, { status: 500 })
   }
 }

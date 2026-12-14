@@ -17,14 +17,14 @@ Routing them to the same model would be lazy and expensive. They are routed sepa
 
 | Role | Model | Why | Alternatives considered |
 |---|---|---|---|
-| Conversation | `openai/gpt-oss-120b` | Best tool-calling discipline and instruction-following of the candidates available on this key; held every policy rule under adversarial turns | `qwen/qwen3.8-27b` (faster, but looser on the discount ceiling), `gpt-oss-20b` (cheaper, weaker multi-constraint reasoning) |
-| Extraction | `openai/gpt-oss-20b` | Relaxed reasoning needs, strict schema does the work, ~2× cheaper per token | `gpt-oss-120b` (3× the cost for no measurable gain on this task) |
-| Judge | `qwen/qwen3.8-27b` | **Deliberately a different family** from the agent, so grading is not self-assessment | Same-family judge (rejected: systematic self-preference bias) |
-| Narrative | `qwen/qwen3.8-27b` | Long-form synthesis over pre-computed numbers; cost per day is trivial | Flagship judge model (no quality difference worth 5× cost here) |
+| Conversation | `openai/gpt-oss-120b` | Best tool-calling discipline and instruction-following of the candidates; held every policy rule under adversarial turns. A cheaper model was measured and rejected — see the benchmark below | `gemini-3.5-flash-lite` (faster and cheaper, but scored 2.36/5 on the eval with 33% escalation recall), `qwen/qwen3.8-27b` (looser on the discount ceiling) |
+| Extraction | `openai/gpt-oss-20b` | Relaxed reasoning needs, a strict schema does the work; ~2× cheaper per token on input, ~2.5× on output | `gpt-oss-120b` (2–2.5× the cost for no measurable gain on this task) |
+| Judge | `gemini-3.5-flash-lite` | **Deliberately a different vendor and family** from the agent, so grading is not self-assessment | Same-family judge (rejected: systematic self-preference bias) |
+| Narrative | `gemini-3.5-flash-lite` | Long-form synthesis over pre-computed numbers; it shares the judge slot, so the system has three model roles and four jobs | Flagship judge model (no quality difference worth the cost here) |
 
 ### The provider decision
 
-The adapter speaks the OpenAI chat-completions dialect behind one interface (`src/lib/llm.ts`), so the provider is a three-line env change. This matters more than it sounds: the first working key was a Groq free tier limited to **8,000 tokens per minute**, which is roughly one agent turn per minute. Rather than treating that as a blocker, it drove a real piece of engineering — a token-bucket pacer that estimates the cost of each call and waits for the window rather than discovering the limit as random 429s mid-demo. On a paid tier the same code simply never waits.
+The adapter speaks the OpenAI chat-completions dialect behind one interface (`src/lib/llm.ts`), so the provider is a three-line env change. This matters more than it sounds: the first working key was a Groq free tier with an **8,000 tokens-per-minute** ceiling (the pacer targets 7,500 to leave headroom), which is roughly one agent turn per minute. Rather than treating that as a blocker, it drove a real piece of engineering — a token-bucket pacer that estimates the cost of each call and waits for the window rather than discovering the limit as random 429s mid-demo. On a paid tier the same code simply never waits.
 
 Documented consequence: at these rates, a low-volume deployment is cost-optimising trivia; the constraints that actually bite are tokens-per-minute throughput and tail latency. That is stated honestly in the unit economics rather than hidden behind a flattering per-token number.
 
@@ -41,7 +41,7 @@ Documented consequence: at these rates, a low-volume deployment is cost-optimisi
 | Dimension | Metric | Source | Gate |
 |---|---|---|---|
 | Product knowledge accuracy | Fact recall against expected figures | golden set, 22 cases | ≥ 85% |
-| Hallucination rate | Turns where a figure was not backed by a tool | grounding gate, every turn | ≤ 2% |
+| Hallucination rate | Turns where a figure was not backed by a controlled source | grounding gate, every turn | ≤ 2% |
 | Policy violation rate | Forbidden claims present (guarantees, out-of-policy discounts) | golden set `mustNotSay` | ≤ 5% |
 | Lead qualification accuracy | Extracted qualification vs case expectation | `dispositions` rows | tracked |
 | Objection handling | Judge rubric, 1–5, cross-family | `eval_runs.scores` | ≥ 4.0 mean |
@@ -56,7 +56,7 @@ Documented consequence: at these rates, a low-volume deployment is cost-optimisi
 
 Most hallucination measurement is retrospective sampling — you read transcripts and hope to catch the bad ones. Here the check runs on **every single turn, in the request path**, and has a consequence. So:
 
-- `ungrounded_rate` is computed from production writes, not from an audit.
+- `Metrics.ai.ungroundedRatePct` is computed from production writes, not from an audit.
 - The same mechanism prevents the error rather than merely counting it.
 - A regression in model behaviour shows up as a rising counter, immediately.
 

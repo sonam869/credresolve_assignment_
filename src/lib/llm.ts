@@ -125,16 +125,31 @@ function endpointFor(role: LlmCall['role']): { baseUrl: string; apiKey: string; 
   return { baseUrl: config.baseUrl, apiKey: config.apiKey(), provider: config.provider }
 }
 
+type Endpoint = { baseUrl: string; apiKey: string; provider: string }
+
+/**
+ * Secondary provider. A model-level fallback that stays on the same endpoint
+ * cannot survive the failure that actually happens - a capacity outage on that
+ * endpoint - so the fallback is allowed to be a different vendor entirely.
+ */
+function fallbackEndpoint(): Endpoint | null {
+  if (!process.env.FALLBACK_API_KEY) return null
+  return {
+    baseUrl: process.env.FALLBACK_BASE_URL ?? config.baseUrl,
+    apiKey: process.env.FALLBACK_API_KEY,
+    provider: process.env.FALLBACK_PROVIDER ?? 'groq',
+  }
+}
+
 async function once(
   model: string,
   body: Record<string, unknown>,
   timeoutMs: number,
-  role: LlmCall['role'] = 'chat',
+  endpoint: Endpoint,
 ): Promise<{ status: number; json: any; ms: number; networkError?: string }> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   const started = Date.now()
-  const endpoint = endpointFor(role)
   try {
     const res = await fetch(`${endpoint.baseUrl}/chat/completions`, {
       method: 'POST',
@@ -222,15 +237,20 @@ export async function llm(call: LlmCall): Promise<LlmResult> {
   let model = primary
 
   for (let phase = 0; phase < 2; phase++) {
+    let endpoint = endpointFor(call.role)
     if (phase === 1) {
-      if (fallback === model) break
+      const alt = fallbackEndpoint()
+      // Only fall back when either the model or the endpoint actually differs;
+      // otherwise phase 1 would just repeat phase 0 and burn the budget.
+      if (fallback === model && !alt) break
+      if (alt) endpoint = alt
       model = fallback
       attempts++
     }
     for (let i = 0; i < 5; i++) {
       attempts++
       await reserve(model, estimateTokens(call.messages, Number(body.max_completion_tokens ?? 900)))
-      const r = await once(model, body, timeoutMs, call.role)
+      const r = await once(model, body, timeoutMs, endpoint)
       const message = r.json?.choices?.[0]?.message
 
       if (r.status === 200 && message) {

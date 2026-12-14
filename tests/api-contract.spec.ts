@@ -111,22 +111,22 @@ test.describe('POST /api/demo scenario', () => {
   })
 })
 
-test.describe('known API gaps (recorded as expected failures, not fixed)', () => {
-  test('GET /api/metrics rejects a non-numeric ?days window', async ({ request }) => {
-    // src/app/api/metrics/route.ts:5 does `Number(searchParams.get('days'))`
-    // and passes NaN into `new Date(...)`, so the query throws and the handler
-    // returns an unhandled 500 instead of a 400.
-    test.fail(true, 'KNOWN APP BUG: /api/metrics?days=abc returns 500 (unvalidated query parameter)')
-    const res = await request.get('/api/metrics?days=abc')
+test.describe('API input validation', () => {
+  test('GET /api/metrics rejects an out-of-range ?days window', async ({ request }) => {
+    const res = await request.get('/api/metrics?days=-5')
     expect(res.status()).toBe(400)
   })
 
+  test('GET /api/metrics rejects a non-numeric ?days window', async ({ request }) => {
+    // Was a 500: NaN reached `new Date(...)` and the query threw. Now validated.
+    const res = await request.get('/api/metrics?days=abc')
+    expect(res.status()).toBe(400)
+    expect((await res.json()).error).toBe('invalid_days')
+  })
+
   test('POST /api/chat rejects an unknown conversationId with 4xx, not 500', async ({ request }) => {
-    // src/app/api/chat/route.ts:23 trusts a caller-supplied conversationId;
-    // src/lib/agent/engine.ts:48 then inserts a message referencing a
-    // conversation that does not exist. The FK violation escapes as a 500 whose
-    // body echoes the raw SQL and its parameters.
-    test.fail(true, 'KNOWN APP BUG: bogus conversationId -> 500 with raw SQL in the response body')
+    // Was a 500 whose body echoed the raw SQL and its parameters. The route now
+    // verifies the conversation exists and belongs to the lead.
     let leadsRes = await request.get('/api/lead')
     let { leads } = (await leadsRes.json()) as { leads: { id: string }[] }
     if (!leads.length) {
@@ -140,6 +140,8 @@ test.describe('known API gaps (recorded as expected failures, not fixed)', () =>
       data: { leadId: leads[0].id, conversationId: '00000000-0000-0000-0000-000000000000', message: 'hello' },
     })
     expect([400, 404]).toContain(res.status())
+    const bodyText = await res.text()
+    expect(bodyText).not.toMatch(/insert into|params:|Failed query/i)
   })
 })
 

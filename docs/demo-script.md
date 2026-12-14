@@ -1,8 +1,9 @@
 # Demo script
 
 Run order matters. Each block ends with something visible that proves a claim.
-Total: ~12 minutes. Every turn below is pre-seeded in the console (`/ops/console`),
-so nothing is typed from memory under pressure.
+Total: ~12 minutes. Section 2's seven scenarios are pre-seeded in the console
+(`/ops/console`) with their scripts, so nothing is typed from memory under pressure;
+section 1 is typed live into the customer view on purpose, to show it is real.
 
 ## Before you start
 
@@ -81,7 +82,8 @@ names an action against a metric.
 
 - `/ops` — funnel, AI performance, ungrounded rate.
 - `npm run eval` — 22-case suite, gate result.
-- `docs/models-and-evaluation.md` — the benchmark table and the gate thresholds.
+- `docs/models-and-evaluation.md` — model selection, the gate thresholds and the latest eval scores.
+- `npm run test:e2e` — 40 Playwright tests over routes, API contract, chat UI, accessibility and responsive layout.
 
 ---
 
@@ -89,7 +91,7 @@ names an action against a metric.
 
 | They ask | Answer |
 |---|---|
-| "Change the full-stack price to ₹1,79,000 right now." | Console → seed a knowledge-base version, or edit `src/content/catalog.ts` and re-seed. Nothing is hardcoded in the prompt. |
+| "Change the full-stack price to ₹1,79,000 right now." | Edit `src/content/catalog.ts` and run `npm run db:seed` (or insert a versioned row into `kb_chunks`). Nothing is hardcoded in the prompt, and `price_history` records the change. There is no console editor for this yet — say so. |
 | "Add a new programme." | `productSeed` entry + re-seed. The KB doc, retrieval, tools and grounding all pick it up. |
 | "Make it sell insurance instead." | Swap `src/content/*` and the objection library. The agent loop, grounding gate and reporting are domain-agnostic. |
 | "Why not a vector database?" | Price lookups need exact recall; BM25 + money tokenisation beats embeddings on this corpus, and removes a dependency. Stated in `docs/architecture.md`. |

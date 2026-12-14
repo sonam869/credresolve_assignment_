@@ -2,7 +2,7 @@
 
 ## 1. The business
 
-**AlgoBridge** is an outcome-based upskilling platform for Indian software and data professionals — cohort programmes taught by working practitioners, with career services and no-cost EMI. It is a model of the real Indian bootcamp market: five programmes between ₹1.59L and ₹3.49L, sold to people making a career decision worth a year of their life.
+**AlgoBridge** is an outcome-based upskilling platform for Indian software and data professionals — cohort programmes taught by working practitioners, with career services and no-cost EMI. It is a model of the real Indian bootcamp market: five core programmes between ₹1.59L and ₹3.49L plus two add-ons (₹29,000 and ₹45,000), sold to people making a career decision worth a year of their life.
 
 This is a *considered* purchase, not a transactional one. The buyer is anxious about two things: whether the fee is worth it, and whether they will actually finish. Everything in the sales conversation follows from that.
 

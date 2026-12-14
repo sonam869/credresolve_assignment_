@@ -44,6 +44,13 @@ export default async function Dashboard() {
 
   return (
     <Shell active="dashboard">
+      <div className="mb-[var(--space-s)] flex flex-wrap items-baseline justify-between gap-[var(--space-2xs)]">
+        <h1 className="text-[var(--step-2)]">Sales floor</h1>
+        <span className="eyebrow">
+          {new Date().toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short' })} · 7-day
+          window
+        </span>
+      </div>
       <div className="grid grid-cols-2 gap-[var(--space-2xs)] md:grid-cols-4">
         <Stat label="Leads (7d)" value={String(metrics.leads.total)} sub={`${metrics.leads.newInWindow} new in window`} />
         <Stat
