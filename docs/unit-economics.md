@@ -22,20 +22,22 @@ benchmark run. Change a rate in one place and every report follows.
 
 | Component | Per turn | Notes |
 |---|---|---|
-| Conversation call (in) | ~2,400 tokens → $0.00036 | system prompt + tools + retrieved chunks |
-| Conversation call (out) | ~260 tokens → $0.00020 | 2–4 sentences |
-| Tool round (when used) | +1 call | ~60% of turns |
+| Conversation call (in) | ~2,400 tokens | system prompt + 12 tool schemas + 2 retrieved chunks |
+| Conversation call (out) | ~250 tokens | 2–4 sentences |
+| Tool round (when used) | +1 call | most turns |
 | Extraction call | ~$0.00012 | cheap model, strict schema |
-| **Blended cost / turn** | **≈ $0.0009 (₹0.08)** | measured |
+| **Blended cost / turn** | **$0.00053 (₹0.05)** | measured across the seeded pipeline |
 
-At 7 turns per conversation: **≈ $0.0063 per conversation, ₹0.55.**
+Measured cost per conversation in this build: **$0.0011 (₹0.10)** — conversations average
+about two turns in testing, not the seven a long qualification would take. Using the
+seven-turn figure as the planning number gives **$0.0037 (₹0.33) per conversation**.
 
-| Per unit | Cost |
-|---|---|
-| Conversation | $0.0063 (₹0.55) |
-| Booked counselling session (22% of leads) | $0.029 (₹2.52) |
-| Admission (31% of booked) | $0.092 (₹8.10) |
-| Automated daily report | ~$0.004 (₹0.35) |
+| Per unit | Measured | Seven-turn planning figure |
+|---|---|---|
+| Conversation | $0.0011 (₹0.10) | $0.0037 (₹0.33) |
+| Booked counselling session (22% of leads) | $0.005 (₹0.44) | $0.017 (₹1.5) |
+| Admission (31% of booked) | $0.016 (₹1.4) | $0.054 (₹4.8) |
+| Automated daily report | $0.0051 (₹0.45) | — |
 
 Against a ₹18,500 CAC and a ₹2.5L average fee, **inference cost is not a rounding error — it is a rounding error in a rounding error.** The honest conclusion is that model cost is irrelevant at this scale, and the real constraints are throughput and latency. Any pitch that leads with "cheap inference" is solving the wrong problem.
 

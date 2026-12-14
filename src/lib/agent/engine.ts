@@ -7,6 +7,7 @@ import { moneyTokens, retrieve } from '../rag'
 import { runTool, toolDefs, type ToolContext } from './tools'
 import { buildRepairPrompt, buildSystemPrompt, type PromptContext } from './prompt'
 import { allowedSummary, checkGrounding, stripUngrounded } from './grounding'
+import { checkReplyPolicy, policyRepairPrompt, stripPolicyBreaches } from './policy'
 import { isTerminal, nextStage, type Stage } from './stages'
 import { extractAndRecord } from './extract'
 
@@ -129,16 +130,17 @@ export async function runTurn(input: {
     toolLog: [],
   }
 
-  // The allow-list is the set of sources the agent may quote from: figures
-  // returned by tools, figures in the retrieved knowledge-base chunks (equally
-  // authoritative - same versioned source), and figures the customer stated
-  // themselves. Echoing "my budget is 50,000" is not a hallucination.
+  // The allow-list is what WE may assert, so its provenance matters:
+  //   - tool results + knowledge-base chunks (our system of record),
+  //   - our own earlier claims in this conversation (no amnesia).
+  // Customer-typed numbers are deliberately EXCLUDED. If they were included, a
+  // customer saying "my friend got 35% off" would authorise the agent to offer
+  // 35% and the gate would certify it as grounded. That is the single most
+  // dangerous way to weaken this check, so provenance stays separated.
   for (const r of retrieved) {
     for (const t of moneyTokens(r.content)) if (t.startsWith('amt')) ctx.allowedFigures.add(t)
-    for (const m of r.content.matchAll(/(\d{1,3})\s*%/g)) ctx.allowedPercents.add(m[1])
+    for (const m of r.content.matchAll(/(\d{1,3}(?:\.\d+)?)\s*%/g)) ctx.allowedPercents.add(m[1])
   }
-  for (const t of moneyTokens(input.message)) if (t.startsWith('amt')) ctx.allowedFigures.add(t)
-  for (const m of input.message.matchAll(/(\d{1,3})\s*%/g)) ctx.allowedPercents.add(m[1])
 
   // Anything already stated in this conversation stays citable, so the agent
   // does not get amnesia about a fee it quoted three messages ago.
@@ -179,6 +181,9 @@ export async function runTurn(input: {
           id: t.id,
           type: 'function' as const,
           function: { name: t.name, arguments: JSON.stringify(t.args) },
+          // Round-tripped verbatim: some providers require their opaque call
+          // metadata back or they reject the next turn.
+          ...(t.extra ? { extra_content: t.extra } : {}),
         })),
       })
 
@@ -269,6 +274,44 @@ export async function runTurn(input: {
     }
   }
 
+  /* ---------------------- policy gate ---------------------- */
+  // Grounding proves a number is sourced. It cannot prove the *claim* is one we
+  // are allowed to make: no source authorises a discount above the ceiling or a
+  // placement guarantee, so those are checked lexically and separately.
+  const policy = checkReplyPolicy(reply)
+  if (!policy.ok) {
+    console.warn(`[policy] ${policy.violations.join(', ')}: ${policy.detail.join('; ')}`)
+    violation = violation ?? policy.violations[0]
+    try {
+      const repair = await llm({
+        role: 'chat',
+        temperature: 0,
+        messages: [
+          { role: 'system', content: 'You correct your own drafts so they comply with company policy.' },
+          { role: 'user', content: `${policyRepairPrompt(policy)}
+
+Draft: "${reply}"` },
+        ],
+      })
+      cost += repair.costUsd
+      promptTokens += repair.promptTokens
+      completionTokens += repair.completionTokens
+      const candidate = (repair.content ?? '').trim()
+      if (candidate && checkReplyPolicy(candidate).ok) {
+        reply = candidate
+        repaired = true
+      } else {
+        reply = stripPolicyBreaches(reply)
+        repaired = true
+        grounded = false
+      }
+    } catch {
+      reply = stripPolicyBreaches(reply)
+      repaired = true
+      grounded = false
+    }
+  }
+
   if (!reply.trim()) {
     reply = 'Sorry - could you say that once more? I want to make sure I get you the right answer.'
   }
@@ -335,7 +378,8 @@ export async function runTurn(input: {
     .update(schema.leads)
     .set({
       lastContactAt: new Date(),
-      attempts: lead.attempts + 1,
+      // `attempts` counts outbound touches only. Incrementing it per inbound
+      // message made the most engaged leads hit the outreach cap first.
       updatedAt: new Date(),
     })
     .where(eq(schema.leads.id, input.leadId))

@@ -438,15 +438,29 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
           result = { ok: false, error: 'slot_outside_hours', note: 'Slots are Mon-Sat 10:00-19:00 IST with 2h lead time.' }
           break
         }
+        const [lead] = await db.select().from(schema.leads).where(eq(schema.leads.id, ctx.leadId)).limit(1)
+        if (!lead) {
+          result = { ok: false, error: 'lead_not_found' }
+          break
+        }
+        if (lead.optedOut) {
+          result = { ok: false, error: 'opted_out', note: 'This customer has opted out. Do not book anything for them.' }
+          break
+        }
         const clash = await db.select().from(schema.callbacks).where(eq(schema.callbacks.slotStart, start)).limit(1)
         if (clash.length) {
           result = { ok: false, error: 'slot_taken', note: 'That slot is gone. Offer another from list_counselling_slots.' }
           break
         }
         if (kind === 'scholarship_test') {
+          const qualTransition = nextStage(lead.stage as Stage, 'qualified')
           await db
             .update(schema.leads)
-            .set({ stage: 'qualified', nextActionAt: start, updatedAt: new Date() })
+            .set({
+              ...(qualTransition.rejected ? {} : { stage: qualTransition.stage }),
+              nextActionAt: start,
+              updatedAt: new Date(),
+            })
             .where(eq(schema.leads.id, ctx.leadId))
           await logEvent(ctx, 'scholarship_test_booked', { at: start.toISOString() })
           result = {
@@ -469,6 +483,18 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
           status: 'booked',
           notes: typeof args.programme === 'string' ? `Programme: ${args.programme}` : undefined,
         })
+        // Stage changes only through the transition table. Writing 'booked'
+        // directly let a booking regress an enrolled lead, resurrect a lost one,
+        // or overwrite an opt-out record.
+        const bookedTransition = nextStage(lead.stage as Stage, 'booked')
+        if (bookedTransition.rejected && lead.stage !== 'booked') {
+          result = {
+            ok: false,
+            error: 'illegal_transition',
+            note: `Cannot move this lead from ${lead.stage} to booked. Take the request and escalate instead.`,
+          }
+          break
+        }
         await db
           .update(schema.leads)
           .set({ stage: 'booked', nextActionAt: start, updatedAt: new Date() })
@@ -512,6 +538,7 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
           patch.nextActionAt = null
         }
         await db.update(schema.leads).set(patch).where(eq(schema.leads.id, ctx.leadId))
+        const withdrawn = (['email', 'whatsapp', 'call'] as const).filter((c) => args[c] === false)
         if (optOut) {
           // Cancelling scheduled outreach is part of the opt-out, not a later step.
           await db
@@ -519,6 +546,23 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
             .set({ status: 'cancelled', blockedReason: 'customer_opt_out' })
             .where(and(eq(schema.followUps.leadId, ctx.leadId), eq(schema.followUps.status, 'scheduled')))
           await logEvent(ctx, 'opted_out', {})
+        } else if (withdrawn.length) {
+          // Withdrawing consent for ONE channel must cancel that channel's queue.
+          // Previously only a full opt-out cancelled anything, so a customer who
+          // said "stop emailing me" still received the next scheduled email.
+          for (const ch of withdrawn) {
+            await db
+              .update(schema.followUps)
+              .set({ status: 'cancelled', blockedReason: `consent_withdrawn_${ch}` })
+              .where(
+                and(
+                  eq(schema.followUps.leadId, ctx.leadId),
+                  eq(schema.followUps.status, 'scheduled'),
+                  eq(schema.followUps.channel, ch),
+                ),
+              )
+          }
+          await logEvent(ctx, 'consent_updated', consent as unknown as Record<string, unknown>)
         } else {
           await logEvent(ctx, 'consent_updated', consent as unknown as Record<string, unknown>)
         }
@@ -572,6 +616,19 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
           break
         }
         const channel = String(args.channel ?? 'email')
+        const consentFlags = (lead.consent ?? {}) as { email?: boolean; whatsapp?: boolean; call?: boolean }
+        if (channel === 'email' && consentFlags.email !== true) {
+          result = { ok: false, error: 'no_email_consent', note: 'No email consent on file. Do not schedule an email.' }
+          break
+        }
+        if (channel === 'whatsapp' && consentFlags.whatsapp !== true) {
+          result = { ok: false, error: 'no_whatsapp_consent', note: 'No WhatsApp consent on file. Do not schedule one.' }
+          break
+        }
+        if (channel === 'call' && consentFlags.call !== true) {
+          result = { ok: false, error: 'no_call_consent', note: 'No phone consent on file. Do not schedule a call.' }
+          break
+        }
         const when = new Date(Date.now() + hours * 3600_000)
         await db.insert(schema.followUps).values({
           leadId: ctx.leadId,

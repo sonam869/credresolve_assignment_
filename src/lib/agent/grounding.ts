@@ -27,7 +27,7 @@ export function checkGrounding(
   allowedPercents: Set<string>,
 ): GroundingResult {
   const amounts = moneyTokens(text).filter((t) => t.startsWith('amt'))
-  const percents = Array.from(text.matchAll(/(\d{1,3})\s*%/g)).map((m) => m[1])
+  const percents = Array.from(text.matchAll(/(\d{1,3}(?:\.\d+)?)\s*%/g)).map((m) => m[1])
 
   const badAmounts = amounts.filter((a) => !allowedFigures.has(a))
   const badPercents = percents.filter((p) => !allowedPercents.has(p))
@@ -71,7 +71,7 @@ export function stripUngrounded(text: string, allowedFigures: Set<string>, allow
   const sentences = text.split(/(?<=[.!?])\s+/)
   const kept = sentences.filter((s) => {
     const amounts = moneyTokens(s).filter((t) => t.startsWith('amt'))
-    const pcts = Array.from(s.matchAll(/(\d{1,3})\s*%/g)).map((m) => m[1])
+    const pcts = Array.from(s.matchAll(/(\d{1,3}(?:\.\d+)?)\s*%/g)).map((m) => m[1])
     return amounts.every((a) => allowedFigures.has(a)) && pcts.every((p) => allowedPercents.has(p))
   })
   const out = kept.join(' ').trim()

@@ -14,6 +14,10 @@ export async function POST(req: Request) {
   if (typeof patch.pricingDown === 'boolean') clean.pricingDown = patch.pricingDown
   if (typeof patch.ragDown === 'boolean') clean.ragDown = patch.ragDown
   if (typeof patch.emailDown === 'boolean') clean.emailDown = patch.emailDown
-  if (typeof patch.llmSlowMs === 'number') clean.llmSlowMs = patch.llmSlowMs
+  // Clamped: an uncapped value let one call hang every request for ten minutes,
+  // which is a denial-of-wallet rather than a demo switch.
+  if (typeof patch.llmSlowMs === 'number') {
+    clean.llmSlowMs = Math.max(0, Math.min(patch.llmSlowMs, 5000))
+  }
   return NextResponse.json(await setFaults(clean))
 }

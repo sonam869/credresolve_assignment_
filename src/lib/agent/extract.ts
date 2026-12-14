@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { getDb, schema } from '@/db/client'
 import { llmJson } from '../llm'
 import { objections as objectionLibrary } from '@/content/business'
@@ -321,6 +321,10 @@ Agent: ${input.reply.slice(0, 1200)}`,
         (data.intent === 'booking' || data.intent === 'enroll' ? 0.6 : data.intent === 'pricing' ? 0.35 : 0.2),
     )
 
+    // An opt-out detected by the extractor is a consent event, not just a stage
+    // label. Without this the suppression record stays empty and the next
+    // system prompt tells the model the customer has not opted out.
+    const isOptOut = data.intent === 'opt_out'
     await db
       .update(schema.leads)
       .set({
@@ -328,9 +332,23 @@ Agent: ${input.reply.slice(0, 1200)}`,
         memory,
         intentScore,
         ...(transition.rejected ? {} : { stage: transition.stage }),
+        ...(isOptOut ? { optedOut: true, optedOutAt: new Date(), nextActionAt: null } : {}),
         updatedAt: new Date(),
       })
       .where(eq(schema.leads.id, input.leadId))
+
+    if (isOptOut) {
+      await db
+        .update(schema.followUps)
+        .set({ status: 'cancelled', blockedReason: 'customer_opt_out' })
+        .where(and(eq(schema.followUps.leadId, input.leadId), eq(schema.followUps.status, 'scheduled')))
+      await db.insert(schema.events).values({
+        leadId: input.leadId,
+        conversationId: input.conversationId,
+        type: 'opted_out',
+        payload: { detectedBy: 'extraction' },
+      })
+    }
 
     if (transition.rejected && target && target !== current) {
       await db.insert(schema.events).values({

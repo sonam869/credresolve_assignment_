@@ -16,7 +16,8 @@
     "eval": "tsx evals/run.ts",
     "bench": "tsx evals/benchmark.ts",
     "followups": "tsx scripts/run-followups.ts",
-    "report": "tsx scripts/run-report.ts"
+    "report": "tsx scripts/run-report.ts",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",
@@ -28,6 +29,7 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.3",
+    "@playwright/test": "^1.66.0",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

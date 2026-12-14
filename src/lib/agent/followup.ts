@@ -124,8 +124,10 @@ export function pickChannel(lead: {
   const order: Channel[] = []
   if (lead.preferredChannel && lead.preferredChannel !== 'web') order.push(lead.preferredChannel as Channel)
   order.push('email', 'whatsapp', 'call')
+  // Every channel requires explicit consent. An undefined flag is not consent -
+  // treating it as such silently authorised email, the one channel that sends.
   for (const ch of order) {
-    if (ch === 'email' && c.email !== false) return 'email'
+    if (ch === 'email' && c.email === true) return 'email'
     if (ch === 'whatsapp' && c.whatsapp === true) return 'whatsapp'
     if (ch === 'call' && c.call === true) return 'call'
   }
@@ -261,7 +263,47 @@ Return JSON: {"subject": "...", "body": "..."}`
   } catch {
     body = res.content ?? ''
   }
-  if (!body) body = `Hi${lead.name ? ' ' + lead.name.split(' ')[0] : ''} — checking in on your ${company.name} enquiry. Happy to answer anything still open. Would a 20-minute call this week help?`
+  if (!body) body = `Hi${lead.name ? ' ' + lead.name.split(' ')[0] : ''} — checking in on your ${company.name} enquiry. Happy to answer anything still open. Would a short call this week help?`
+
+  // Follow-up bodies never went through the grounding gate, so an invented fee
+  // could be mailed to a customer. Rather than build a second allow-list, the
+  // structural fix is stronger: a follow-up does not need any numbers at all.
+  if (/\d/.test(body)) {
+    try {
+      const retry = await llm({
+        role: 'extract',
+        temperature: 0.5,
+        maxTokens: 400,
+        jsonSchema: {
+          name: 'followup_nodigits',
+          schema: {
+            type: 'object',
+            properties: { subject: { type: 'string' }, body: { type: 'string' } },
+            required: ['subject', 'body'],
+            additionalProperties: false,
+          },
+        },
+        messages: [
+          {
+            role: 'system',
+            content:
+              'You rewrite a sales follow-up. The rewrite must contain NO DIGITS AT ALL - no prices, no percentages, no durations, no times. Refer to figures qualitatively ("your monthly option", "the scholarship test"). Keep it warm and under 90 words.',
+          },
+          { role: 'user', content: body },
+        ],
+      })
+      const rewritten = JSON.parse(retry.content ?? '{}').body
+      if (typeof rewritten === 'string' && rewritten.trim() && !/\d/.test(rewritten)) {
+        body = rewritten.trim()
+      }
+    } catch {
+      /* fall through to the safe template below */
+    }
+  }
+  if (/\d/.test(body)) {
+    // Last resort: a number-free message is always safe to send.
+    body = `Hi${lead.name ? ' ' + lead.name.split(' ')[0] : ''} — following up on your ${company.name} enquiry. There is no pressure here; if a different time or a different track would suit you better, tell me and I will adjust. Would a short call this week be useful?`
+  }
   if (channel === 'email') {
     // Every outbound email carries an unsubscribe route: consent law, not a nicety.
     body += `\n\n—\nYou are receiving this because you enquired about ${company.name}. Reply "stop" and we will remove you from all communication immediately.`
@@ -292,6 +334,23 @@ export async function runFollowUps(opts: { dryRun?: boolean; limit?: number } = 
   const db = await getDb()
   const faults = await getFaults()
   const out: FollowUpRun = { scanned: 0, scheduled: 0, sent: 0, blocked: 0, stopped: 0, waited: 0, items: [] }
+
+  // Anything scheduled for later is delivered by a due-sweep. Without this,
+  // future-dated rows sat in the queue forever and the agent's own
+  // schedule_follow_up calls were never actually sent.
+  if (!opts.dryRun) {
+    const due = await db
+      .select()
+      .from(schema.followUps)
+      .where(and(eq(schema.followUps.status, 'scheduled'), lte(schema.followUps.scheduledFor, new Date())))
+      .orderBy(asc(schema.followUps.scheduledFor))
+      .limit(25)
+    for (const row of due) {
+      const delivered = await deliver(row.id)
+      if (delivered.ok) out.sent++
+      else if (delivered.reason !== 'outside_contact_window_rescheduled') out.blocked++
+    }
+  }
 
   const leads = await db
     .select()
@@ -413,6 +472,13 @@ export async function deliver(followUpId: string): Promise<{ ok: boolean; reason
   }
 
   const consent = lead.consent as { email?: boolean; whatsapp?: boolean; call?: boolean }
+  if (fu.channel === 'email' && consent.email !== true) {
+    await db
+      .update(schema.followUps)
+      .set({ status: 'blocked', blockedReason: 'no_email_consent' })
+      .where(eq(schema.followUps.id, fu.id))
+    return { ok: false, reason: 'no_email_consent' }
+  }
   if (fu.channel === 'whatsapp' && consent.whatsapp !== true) {
     await db.update(schema.followUps).set({ status: 'blocked', blockedReason: 'no_whatsapp_consent' }).where(eq(schema.followUps.id, fu.id))
     return { ok: false, reason: 'no_whatsapp_consent' }

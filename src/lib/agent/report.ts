@@ -3,6 +3,7 @@ import { getDb, schema } from '@/db/client'
 import { config } from '../config'
 import { llm } from '../llm'
 import { sendEmail } from './followup'
+import { moneyTokens } from '../rag'
 import { STAGE_LABELS } from './stages'
 
 /**
@@ -282,6 +283,30 @@ Write:
   } catch {
     narrative = res.content ?? ''
   }
+  // The narrative is emailed to management and shown on /ops, so it gets the
+  // same treatment as a customer-facing reply: any number it states must come
+  // from the metrics it was given. The model only *interprets* numbers; it never
+  // computes them, so an unsourced figure is always an invention.
+  const metricFigures = new Set<string>()
+  const metricPercents = new Set<string>()
+  for (const t of moneyTokens(JSON.stringify(slim))) if (t.startsWith('amt')) metricFigures.add(t)
+  for (const t of moneyTokens(JSON.stringify(slim))) if (t.startsWith('num')) metricFigures.add(t)
+  for (const m of JSON.stringify(slim).matchAll(/(\d{1,3}(?:\.\d+)?)\s*%/g)) metricPercents.add(m[1])
+  // Allow any bare number that literally appears in the metrics payload.
+  const rawNumbers = new Set((JSON.stringify(slim).match(/\d+(?:\.\d+)?/g) ?? []).map(String))
+
+  narrative = narrative
+    .split(/(?<=[.!?])\s+/)
+    .filter((sentence) => {
+      const figures = (sentence.match(/\d+(?:\.\d+)?/g) ?? []).map((n) => n.replace(/,/g, ''))
+      return figures.every((n) => rawNumbers.has(n))
+    })
+    .join(' ')
+  actions = actions.filter((a) => {
+    const figures = (a.match(/\d+(?:\.\d+)?/g) ?? []).map((n) => n.replace(/,/g, ''))
+    return figures.every((n) => rawNumbers.has(n))
+  })
+
   // A completion that ran out of budget mid-sentence must not be published as
   // if it were finished prose.
   narrative = trimToSentence(narrative)

@@ -6,7 +6,17 @@ export type Role = 'system' | 'user' | 'assistant' | 'tool'
 export type LlmMessage = {
   role: Role
   content: string | null
-  tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string } }[]
+  tool_calls?: {
+    id: string
+    type: 'function'
+    function: { name: string; arguments: string }
+    /**
+     * Opaque per-vendor metadata that must be echoed back verbatim on the next
+     * call. Gemini's compatibility layer requires `thought_signature` here and
+     * rejects the follow-up turn with a 400 without it.
+     */
+    extra_content?: unknown
+  }[]
   tool_call_id?: string
 }
 
@@ -29,7 +39,7 @@ export type LlmCall = {
 
 export type LlmResult = {
   content: string | null
-  toolCalls: { id: string; name: string; args: Record<string, unknown> }[]
+  toolCalls: { id: string; name: string; args: Record<string, unknown>; extra?: unknown }[]
   model: string
   promptTokens: number
   completionTokens: number
@@ -93,25 +103,46 @@ function retryAfterMs(message: string, attempt: number): number {
   if (m) return Math.min(Number(m[1]) * 1000 + 400, 30_000)
   const m2 = message.match(/try again in ([\d.]+)\s*ms/i)
   if (m2) return Math.min(Number(m2[1]) + 300, 30_000)
-  return Math.min(1200 * 2 ** attempt + Math.floor(Math.random() * 300), 30_000)
+  // Capacity 503s ("high demand") resolve in seconds to tens of seconds, not
+  // milliseconds - retrying fast just burns the attempt budget.
+  return Math.min(3000 * 2 ** attempt + Math.floor(Math.random() * 500), 30_000)
+}
+
+/**
+ * Judge calls may be routed to a different provider than the conversation.
+ * Grading your own output with your own model family is self-assessment, so
+ * when JUDGE_API_KEY is set the judge runs cross-family even though the agent
+ * itself may be on a single vendor.
+ */
+function endpointFor(role: LlmCall['role']): { baseUrl: string; apiKey: string; provider: string } {
+  if (role === 'judge' && process.env.JUDGE_API_KEY) {
+    return {
+      baseUrl: process.env.JUDGE_BASE_URL ?? config.baseUrl,
+      apiKey: process.env.JUDGE_API_KEY,
+      provider: process.env.JUDGE_PROVIDER ?? 'groq',
+    }
+  }
+  return { baseUrl: config.baseUrl, apiKey: config.apiKey(), provider: config.provider }
 }
 
 async function once(
   model: string,
   body: Record<string, unknown>,
   timeoutMs: number,
+  role: LlmCall['role'] = 'chat',
 ): Promise<{ status: number; json: any; ms: number; networkError?: string }> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   const started = Date.now()
+  const endpoint = endpointFor(role)
   try {
-    const res = await fetch(`${config.baseUrl}/chat/completions`, {
+    const res = await fetch(`${endpoint.baseUrl}/chat/completions`, {
       method: 'POST',
       signal: controller.signal,
       headers: {
         'content-type': 'application/json',
-        authorization: `Bearer ${config.apiKey()}`,
-        ...(config.provider === 'openrouter'
+        authorization: `Bearer ${endpoint.apiKey}`,
+        ...(endpoint.provider === 'openrouter'
           ? { 'HTTP-Referer': 'https://algobridge.example', 'X-Title': 'AlgoBridge Sales Agent' }
           : {}),
       },
@@ -138,6 +169,18 @@ async function once(
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/** Providers disagree on error envelopes: object, array, or plain text. */
+function extractError(json: unknown): string | undefined {
+  if (!json) return undefined
+  if (Array.isArray(json)) return extractError(json[0])
+  const obj = json as Record<string, any>
+  if (typeof obj.error === 'string') return obj.error
+  if (obj.error?.message) return String(obj.error.message)
+  if (obj.message) return String(obj.message)
+  if (obj.detail) return String(obj.detail)
+  return undefined
+}
 
 /**
  * Single entry point for every model call in the system. Centralising this is
@@ -184,10 +227,10 @@ export async function llm(call: LlmCall): Promise<LlmResult> {
       model = fallback
       attempts++
     }
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 5; i++) {
       attempts++
       await reserve(model, estimateTokens(call.messages, Number(body.max_completion_tokens ?? 900)))
-      const r = await once(model, body, timeoutMs)
+      const r = await once(model, body, timeoutMs, call.role)
       const message = r.json?.choices?.[0]?.message
 
       if (r.status === 200 && message) {
@@ -197,6 +240,7 @@ export async function llm(call: LlmCall): Promise<LlmResult> {
           id: t.id ?? crypto.randomUUID(),
           name: t.function?.name ?? '',
           args: safeParse(t.function?.arguments),
+          extra: t.extra_content,
         }))
         return {
           content: message.content ?? null,
@@ -211,7 +255,7 @@ export async function llm(call: LlmCall): Promise<LlmResult> {
         }
       }
 
-      lastError = r.networkError ?? r.json?.error?.message ?? `HTTP ${r.status}`
+      lastError = r.networkError ?? extractError(r.json) ?? `HTTP ${r.status}`
 
       // Providers reject a schema-constrained generation that fails validation
       // with a 400. That is a sampling accident, not a malformed request, so we
@@ -225,7 +269,7 @@ export async function llm(call: LlmCall): Promise<LlmResult> {
 
       const retryable = r.status === 0 || RETRYABLE.has(r.status) || schemaRejected
       if (!retryable) break
-      if (i < 3) await sleep(schemaRejected ? 150 : retryAfterMs(lastError, i))
+      if (i < 4) await sleep(schemaRejected ? 150 : retryAfterMs(lastError, i))
     }
   }
 

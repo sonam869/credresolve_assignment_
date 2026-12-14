@@ -43,6 +43,8 @@ export const rates: Record<string, { in: number; out: number; verified: boolean 
   'deepseek/deepseek-v4.1-flash-1017': { in: 0.026, out: 0.26, verified: false },
   'nvidia/nemotron-3.5-lightning': { in: 0.02, out: 0.09, verified: false },
   'z-ai/glm-5.3': { in: 0.0697, out: 1.4, verified: false },
+  'gemini-3.5-flash': { in: 0.3, out: 2.5, verified: false },
+  'gemini-3.5-flash-lite': { in: 0.1, out: 0.4, verified: false },
 }
 
 export function costUsd(model: string, promptTokens: number, completionTokens: number): number {
