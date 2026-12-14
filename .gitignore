@@ -11,3 +11,4 @@ data/*.jsonl
 evals/results/
 .DS_Store
 .tmp/
+.pglite*/
