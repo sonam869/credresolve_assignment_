@@ -115,7 +115,7 @@
   <rect class="box" x="932" y="322" width="256" height="58" rx="8"/>
   <text x="946" y="342" class="t-b">Fallback — Gemini 3.5 Flash-Lite</text>
   <text x="946" y="359" class="t-m">signature-agnostic boundary</text>
-  <text x="946" y="374" class="note">judge runs cross-vendor, never self-grading</text>
+  <text x="946" y="374" class="note">judge is cross-vendor, never self-grading</text>
 
   <!-- Gates band -->
   <rect class="lane" x="32" y="424" width="880" height="146" style="fill:#fffdfa; stroke:#e0cdb8"/>
@@ -123,26 +123,26 @@
 
   <rect class="gate" x="52" y="466" width="204" height="84" rx="8"/>
   <text x="66" y="488" class="t-b">Grounding gate</text>
-  <text x="66" y="507" class="t-s">every INR figure and percent must</text>
+  <text x="66" y="507" class="t-s">every figure and percent must</text>
   <text x="66" y="523" class="t-s">trace to a tool result or KB chunk</text>
-  <text x="66" y="540" class="note">customer-typed numbers do not count</text>
+  <text x="66" y="540" class="note">typed customer numbers do not count</text>
 
   <rect class="gate" x="270" y="466" width="204" height="84" rx="8"/>
   <text x="284" y="488" class="t-b">Policy gate</text>
-  <text x="284" y="507" class="t-s">discount over 10% ceiling, placement</text>
+  <text x="284" y="507" class="t-s">discount over 10%, placement</text>
   <text x="284" y="523" class="t-s">or salary guarantees, disparagement</text>
-  <text x="284" y="540" class="note">one repair, then the sentence is stripped</text>
+  <text x="284" y="540" class="note">one repair, then strip the sentence</text>
 
   <rect class="gate" x="488" y="466" width="204" height="84" rx="8"/>
   <text x="502" y="488" class="t-b">Escalation gate</text>
-  <text x="502" y="507" class="t-s">refund, legal, payment issue, human</text>
+  <text x="502" y="507" class="t-s">refund, legal, payment, human ask</text>
   <text x="502" y="523" class="t-s">request, over-ceiling discount ask</text>
-  <text x="502" y="540" class="note">handoff enforced even if the model forgets</text>
+  <text x="502" y="540" class="note">enforced even if the model forgets</text>
 
-  <rect class="gate" x="706" y="466" width="188" height="84" rx="8"/>
+  <rect class="gate" x="706" y="466" width="196" height="84" rx="8"/>
   <text x="720" y="488" class="t-b">Consent + opt-out</text>
-  <text x="720" y="507" class="t-s">checked at send time, every channel</text>
-  <text x="720" y="523" class="t-s">opt-out is terminal and permanent</text>
+  <text x="720" y="507" class="t-s">checked at send time</text>
+  <text x="720" y="523" class="t-s">opt-out is terminal</text>
   <text x="720" y="540" class="note">cancels queued follow-ups</text>
 
   <!-- Note about measurement -->
@@ -172,7 +172,7 @@
   <rect class="data" x="580" y="640" width="288" height="72" rx="8"/>
   <text x="594" y="662" class="t-b">16 tables</text>
   <text x="594" y="681" class="t-s">leads, conversations, turns, events,</text>
-  <text x="594" y="698" class="t-s">follow-ups, kb_chunks, products, eval_cases</text>
+  <text x="594" y="698" class="t-s">follow-ups, kb_chunks, eval_cases</text>
 
   <rect class="data" x="884" y="640" width="308" height="72" rx="8"/>
   <text x="898" y="662" class="t-b">Seeded truth</text>
@@ -196,8 +196,8 @@
   <path class="wire" d="M 736 570 L 736 640"/>
 
   <!-- Footer -->
-  <text x="44" y="772" class="note">Synthetic data only. The agent never contacts a real customer. All non-market figures in this system are either measured or explicitly labelled as an assumption.</text>
-  <text x="44" y="794" class="note">Source of truth: src/lib/agent/* (engine, tools, grounding, policy, escalation, extract), src/lib/llm.ts, src/db/schema.ts.</text>
+  <text x="44" y="772" class="note">Synthetic data only — no real customer is ever contacted.</text>
+  <text x="44" y="794" class="note">Source of truth: src/lib/agent/*, src/lib/llm.ts, src/db/schema.ts.</text>
 
   <!-- Legend -->
   <rect class="box" x="900" y="762" width="16" height="16" rx="3" style="fill:#fdfcfa; stroke:#cfc7b8"/>
