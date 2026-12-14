@@ -10,6 +10,7 @@ import { allowedSummary, checkGrounding, stripUngrounded } from './grounding'
 import { checkReplyPolicy, policyRepairPrompt, stripPolicyBreaches } from './policy'
 import { isTerminal, nextStage, type Stage } from './stages'
 import { extractAndRecord } from './extract'
+import { detectEscalation, forceEscalation } from './escalation'
 
 export type TurnResult = {
   reply: string
@@ -87,6 +88,10 @@ export async function runTurn(input: {
     }
   }
 
+  // Policy cues are matched deterministically before the model runs: the model is
+  // told to hand over, and the handoff is enforced afterwards regardless.
+  const escalationCue = detectEscalation(input.message)
+
   const promptCtx: PromptContext = {
     lead: {
       name: lead.name,
@@ -105,6 +110,7 @@ export async function runTurn(input: {
     faults: { pricingDown: faults.pricingDown, llmSlowMs: faults.llmSlowMs },
     channel,
     isReturning: priorConvs.length > 1,
+    escalationCue,
   }
 
   const messages: LlmMessage[] = [{ role: 'system', content: buildSystemPrompt(promptCtx) }]
@@ -371,6 +377,22 @@ Draft: "${reply}"` },
       }
     } catch (err) {
       console.error('[agent] extraction failed:', err instanceof Error ? err.message : err, (err as { lastError?: string })?.lastError ?? '')
+    }
+  }
+
+  // Enforce the policy cue. The model was instructed to escalate, and it usually
+  // does; this guarantees the state change and the cancelled follow-ups even when
+  // it forgets, misjudges, or is a weaker model than the prompt assumes.
+  if (escalationCue) {
+    try {
+      await forceEscalation({
+        leadId: input.leadId,
+        conversationId: input.conversationId,
+        reason: escalationCue.reason,
+        urgency: escalationCue.urgency,
+      })
+    } catch (err) {
+      console.error('[agent] enforced escalation failed:', err instanceof Error ? err.message : err)
     }
   }
 

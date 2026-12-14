@@ -21,6 +21,8 @@ export type PromptContext = {
   faults: { pricingDown?: boolean; llmSlowMs?: number }
   channel: string
   isReturning: boolean
+  /** Deterministic policy cue; the handoff is enforced in code either way. */
+  escalationCue?: { reason: string; urgency: string } | null
 }
 
 export const AGENT_NAME = 'Aarav'
@@ -93,6 +95,9 @@ Objections so far: ${objections}
 Programmes discussed: ${discussed}
 Outreach attempts so far: ${lead.attempts}
 ${history}
+${ctx.escalationCue ? `
+MANDATORY HANDOFF: this message matches a policy rule that requires a human (${ctx.escalationCue.reason}). Call escalate_to_human now with that reason and urgency "${ctx.escalationCue.urgency}", then tell the customer plainly that a human advisor will take over and when. Answer nothing else and stop selling.
+` : ''}
 ${ctx.faults.pricingDown ? '\nDEGRADED MODE: the pricing service is down. You cannot confirm fees. Tell the customer you will confirm the figure and escalate; do not quote anything.\n' : ''}
 RETRIEVED CONTEXT (authoritative - cite docIds if the customer asks how you know)
 ${kbBlock}

@@ -1,0 +1,41 @@
+# Autonomous follow-ups on a schedule the hosting plan cannot express.
+#
+# Vercel Hobby only permits daily cron jobs (the platform rejects */15), but the
+# agent's follow-up cadence is every 15 minutes. Rather than ship a demo whose
+# follow-ups never fire, the schedule lives here: GitHub Actions calls the same
+# authenticated endpoint the platform cron would call.
+#
+# Required repository secret: CRON_SECRET (same value as the app's).
+# Optional repository variable: APP_URL (defaults to the production alias).
+name: follow-ups
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: follow-ups
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Run due follow-ups
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          APP_URL: ${{ vars.APP_URL || 'https://algobridge-sales-agent.vercel.app' }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CRON_SECRET:-}" ]; then
+            echo "::error::CRON_SECRET repository secret is not set"
+            exit 1
+          fi
+          code=$(curl -sS -o /tmp/out.json -w '%{http_code}' --max-time 120 \
+            -X POST "$APP_URL/api/cron/followups" \
+            -H "authorization: Bearer $CRON_SECRET")
+          echo "HTTP $code"
+          cat /tmp/out.json || true
+          [ "$code" = "200" ] || exit 1

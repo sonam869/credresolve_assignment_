@@ -5,9 +5,12 @@ the path that needs no CLI token.
 
 ## What is already done
 
+- **Deployed**: <https://algobridge-sales-agent.vercel.app> (Vercel, production).
 - Neon Postgres **migrated and seeded**: 7 products, 3 competitors, 35 knowledge-base
   chunks, 22 eval cases, 18 synthetic leads.
-- `vercel.json` defines both crons (follow-ups every 15 minutes, daily report 02:30 UTC).
+- `vercel.json` defines one daily cron (`/api/cron/daily`, 02:30 UTC) that runs the
+  follow-up pass and then the daily report. See the plan note below for why it is one
+  job rather than two.
 - 40 Playwright tests green; evaluation harness runs against the same code.
 
 ## Environment variables (production)
@@ -87,11 +90,37 @@ curl -s -X POST -H "Authorization: Bearer $CRON_SECRET" $BASE/api/cron/followups
 An unauthenticated `POST /api/demo` returning **401** is the proof the destructive
 endpoint is protected.
 
-## Vercel plan note
+## Vercel plan note (this deployment is Hobby)
 
-On **Hobby**, cron jobs may only run **daily**, so the every-15-minute follow-up job is
-rejected at deploy time. Either upgrade, or change `vercel.json` to a single daily job
-that runs both tasks. On **Pro**, both schedules apply as written.
+This account is on **Hobby**, which rejects any cron that runs more than once a day:
+
+```
+Error: Hobby accounts are limited to daily cron jobs.
+This expression (*/15 * * * *) would run more than once per day.
+```
+
+So the shipped `vercel.json` is a single daily job, `/api/cron/daily`, which runs the
+follow-up pass and the report back to back. Two consequences, stated honestly:
+
+1. **Follow-ups do not fire every 15 minutes on this plan.** The cadence logic is
+   unchanged and correct; only the tick frequency is limited by the plan. To restore
+   the intended cadence, `.github/workflows/followups.yml` calls
+   `/api/cron/followups` every 15 minutes from GitHub Actions (set the repo secret
+   `CRON_SECRET`, optional variable `APP_URL`). That endpoint is the same code the
+   platform cron would call.
+2. **Function time limit is 60s on Hobby.** The daily job is bounded for that reason.
+   `getDb`/LLM calls also carry a wait budget (`LLM_WAIT_BUDGET_MS`, default 8s) so an
+   exhausted provider quota fails fast instead of turning the request into a 504.
+
+On **Pro**, delete `/api/cron/daily`, put both fine-grained schedules back in
+`vercel.json` (`*/15 * * * *` and `30 2 * * *`), and drop the workflow.
+
+## Provider quota note
+
+The free Groq tier allows **100 requests per model per day**, which a demo exhausts
+quickly and which cannot host a 22-case evaluation run. Primary/fallback model choice is
+therefore a quota decision as much as a quality one; `docs/models-and-evaluation.md`
+records the measurements and the resulting configuration.
 
 ## Rollback
 

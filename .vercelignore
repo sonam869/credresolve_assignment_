@@ -1,0 +1,14 @@
+# Never upload local state or secrets to a deployment build.
+.env
+.env.*
+!.env.example
+.tmp/
+.pglite/
+.pglite*/
+data/
+evals/results/
+tests/.artifacts/
+playwright-report/
+test-results/
+.github/
+docs/

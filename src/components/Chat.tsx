@@ -38,6 +38,9 @@ export default function Chat() {
   const [error, setError] = useState<string | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const [showLedger, setShowLedger] = useState(true)
+  // Last message that did not get an answer, kept so the customer can retry it
+  // instead of retyping their question.
+  const [failed, setFailed] = useState<string | null>(null)
 
   useEffect(() => {
     setLeadId(localStorage.getItem('ab_lead'))
@@ -63,6 +66,7 @@ export default function Chat() {
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.message ?? data.error ?? 'Request failed')
+      setFailed(null)
       localStorage.setItem('ab_lead', data.leadId)
       localStorage.setItem('ab_conv', data.conversationId)
       setLeadId(data.leadId)
@@ -87,7 +91,10 @@ export default function Chat() {
       ])
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong')
-      setTurns((t) => t.slice(0, -1))
+      // The customer's message stays on screen. Deleting what someone typed is the
+      // worst failure mode available here: it looks like the agent ignored them, and
+      // it made the earlier "nothing was lost" copy actively untrue.
+      setFailed(message)
     } finally {
       setBusy(false)
     }
@@ -174,13 +181,13 @@ export default function Chat() {
               {turns.map((t, i) =>
                 t.role === 'user' ? (
                   <div key={i} className="flex justify-end">
-                    <div className="bubble-user max-w-[78%] px-[var(--space-xs)] py-[var(--space-2xs)]">
+                    <div data-role="user" className="bubble-user max-w-[78%] px-[var(--space-xs)] py-[var(--space-2xs)]">
                       {t.content}
                     </div>
                   </div>
                 ) : (
                   <div key={i} className="max-w-[86%]">
-                    <div className="bubble-agent px-[var(--space-xs)] py-[var(--space-2xs)] whitespace-pre-wrap">
+                    <div data-role="assistant" className="bubble-agent px-[var(--space-xs)] py-[var(--space-2xs)] whitespace-pre-wrap">
                       {t.content}
                     </div>
                     {showLedger && t.meta && (
@@ -210,9 +217,21 @@ export default function Chat() {
                 </div>
               )}
               {error && (
-                <p className="text-[var(--step--1)]" style={{ color: '#a3271c' }}>
-                  {error} — the agent is still reachable; nothing was lost.
-                </p>
+                <div className="flex flex-wrap items-center gap-[var(--space-2xs)]">
+                  <p className="text-[var(--step--1)]" style={{ color: '#a3271c' }}>
+                    {error} — that message was not answered. Your text is kept below.
+                  </p>
+                  {failed && (
+                    <button
+                      type="button"
+                      className="btn"
+                      data-variant="ghost"
+                      onClick={() => send(failed)}
+                    >
+                      retry
+                    </button>
+                  )}
+                </div>
               )}
             </div>
 

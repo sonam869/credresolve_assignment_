@@ -66,12 +66,30 @@ function routeModel(role: LlmCall['role'], override?: string): { primary: string
 const RETRYABLE = new Set([408, 409, 425, 429, 500, 502, 503, 504])
 
 /**
+ * A daily request quota does not recover inside a request. Retrying it burns the
+ * whole attempt budget, and on a 60s serverless function that turns an answer
+ * into a 504 - observed live. Detect it and fail fast so the caller can degrade
+ * gracefully and the fallback provider gets its turn.
+ */
+function quotaExhausted(message: string): boolean {
+  return /per day \(RPD\)|requests per day|RPD\)|daily quota|exceeded your current quota/i.test(message)
+}
+
+/**
+ * Total time a single model call may spend waiting. Must stay well clear of the
+ * platform function timeout, otherwise backoff becomes an outage.
+ */
+const WAIT_BUDGET_MS = Number(process.env.LLM_WAIT_BUDGET_MS ?? 8000)
+
+/**
  * Token-bucket guard. The free provider tier enforces tokens-per-minute, so a
  * burst of agent turns starves itself. Rather than discovering that as random
  * 429s during a demo, we pace requests against a known budget: estimate the
  * cost of a call, and if it would blow the window, wait for the window to roll.
  */
 const TPM_LIMIT = Number(process.env.TPM_LIMIT ?? 7500)
+/** Longest the pacer may stall a call before giving up and risking a 429 instead. */
+const TPM_WAIT_CAP_MS = Number(process.env.TPM_WAIT_CAP_MS ?? 12_000)
 const buckets = new Map<string, { windowStart: number; used: number }>()
 
 function estimateTokens(messages: LlmMessage[], maxCompletion: number): number {
@@ -88,14 +106,32 @@ async function reserve(model: string, tokens: number) {
   }
   if (b.used + tokens > TPM_LIMIT) {
     const waitFor = 60_000 - (now - b.windowStart) + 250
-    if (waitFor > 0 && waitFor < 65_000) {
+    // A wait longer than the turn budget defeats the purpose: the request would be
+    // killed by the platform function timeout, which is worse than a 429 we can
+    // retry. So a long wait is skipped, and the provider is allowed to refuse us.
+    if (waitFor > 0 && waitFor <= TPM_WAIT_CAP_MS) {
       console.log(`[llm] pacing: ${model} needs ${tokens} tokens, waiting ${Math.round(waitFor / 1000)}s for TPM window`)
       await sleep(waitFor)
+      b = { windowStart: Date.now(), used: 0 }
+      buckets.set(model, b)
+    } else {
+      console.log(`[llm] pacing: ${model} over budget by ${tokens} tokens, not waiting ${Math.round(waitFor / 1000)}s`)
     }
-    b = { windowStart: Date.now(), used: 0 }
-    buckets.set(model, b)
   }
   b.used += tokens
+}
+
+/**
+ * Correct the reservation with the tokens the provider actually billed.
+ *
+ * Estimates are deliberately pessimistic (they assume the full completion budget),
+ * so without this the bucket fills with imaginary tokens and every third call in a
+ * turn waits out the whole minute. Measured before this fix: a 3-call turn took 38s.
+ */
+function reconcile(model: string, estimated: number, actual: number) {
+  const b = buckets.get(model)
+  if (!b) return
+  b.used = Math.max(0, b.used - estimated + actual)
 }
 
 function retryAfterMs(message: string, attempt: number): number {
@@ -198,6 +234,31 @@ function extractError(json: unknown): string | undefined {
 }
 
 /**
+ * Provider-specific message shape.
+ *
+ * Gemini returns a `thought_signature` with each tool call and insists on having it
+ * echoed back; no other provider knows that field and some reject unknown keys
+ * inside `tool_calls`. So it is stripped for every non-Gemini endpoint - without
+ * this, a mid-conversation fallback 400s instead of answering the customer.
+ */
+function forProvider(body: Record<string, any>, provider: string): Record<string, any> {
+  if (provider === 'gemini') return body
+  const messages = Array.isArray(body.messages)
+    ? body.messages.map((m: any) => {
+        if (m?.role !== 'assistant' || !Array.isArray(m.tool_calls)) return m
+        return {
+          ...m,
+          tool_calls: m.tool_calls.map((t: any) => {
+            const { extra_content: _extra, ...rest } = t ?? {}
+            return rest
+          }),
+        }
+      })
+    : body.messages
+  return { ...body, messages }
+}
+
+/**
  * Single entry point for every model call in the system. Centralising this is
  * what makes retries, timeouts, fallback, cost accounting and failure injection
  * uniform - and it is why per-interaction cost and latency are measurable.
@@ -233,6 +294,7 @@ export async function llm(call: LlmCall): Promise<LlmResult> {
   }
 
   let attempts = 0
+  let waitedMs = 0
   let lastError = ''
   let model = primary
 
@@ -244,6 +306,9 @@ export async function llm(call: LlmCall): Promise<LlmResult> {
   const hasToolTurns = call.messages.some((m) => m.role === 'assistant' && (m.tool_calls?.length ?? 0) > 0)
 
   for (let phase = 0; phase < 2; phase++) {
+    // Each phase gets its own wait budget: a slow primary must not starve the
+    // fallback of the time it needs to answer.
+    waitedMs = 0
     let endpoint = endpointFor(call.role)
     if (phase === 1) {
       const alt = fallbackEndpoint()
@@ -252,7 +317,11 @@ export async function llm(call: LlmCall): Promise<LlmResult> {
       // otherwise phase 1 would just repeat phase 0 and burn the budget.
       if (fallback === model && sameEndpoint) break
       if (alt && !sameEndpoint) {
-        if (hasToolTurns) break // can't hand this conversation to another vendor
+        // Gemini needs its own thought_signature echoed on tool calls, so a
+        // conversation that already contains another vendor's tool turns cannot
+        // be moved *to* Gemini. Moving to a signature-agnostic provider is safe:
+        // forProvider() strips the foreign field.
+        if (hasToolTurns && alt.provider === 'gemini') break
         endpoint = alt
       }
       model = fallback
@@ -260,8 +329,14 @@ export async function llm(call: LlmCall): Promise<LlmResult> {
     }
     for (let i = 0; i < 5; i++) {
       attempts++
-      await reserve(model, estimateTokens(call.messages, Number(body.max_completion_tokens ?? 900)))
-      const r = await once(model, body, timeoutMs, endpoint)
+      const reserved = estimateTokens(call.messages, Number(body.max_completion_tokens ?? 900))
+      await reserve(model, reserved)
+      const r = await once(model, forProvider(body, endpoint.provider), timeoutMs, endpoint)
+      reconcile(
+        model,
+        reserved,
+        (r.json?.usage?.prompt_tokens ?? 0) + (r.json?.usage?.completion_tokens ?? 0) || reserved,
+      )
       const message = r.json?.choices?.[0]?.message
 
       if (r.status === 200 && message) {
@@ -298,9 +373,18 @@ export async function llm(call: LlmCall): Promise<LlmResult> {
         delete body.json_schema_retry
       }
 
+      // Quota is not transient: stop immediately so the next phase (other
+      // provider) or the caller's degraded path runs instead of hanging.
+      if (quotaExhausted(lastError)) break
+
       const retryable = r.status === 0 || RETRYABLE.has(r.status) || schemaRejected
       if (!retryable) break
-      if (i < 4) await sleep(schemaRejected ? 150 : retryAfterMs(lastError, i))
+      if (i < 4) {
+        const delay = schemaRejected ? 150 : retryAfterMs(lastError, i)
+        if (waitedMs + delay > WAIT_BUDGET_MS) break
+        waitedMs += delay
+        await sleep(delay)
+      }
     }
   }
 
