@@ -40,8 +40,20 @@ The operator surface (`/ops` and the privileged APIs) is behind `OPS_TOKEN` usin
 Basic auth: any username, password = token. Unset in production it returns **503**
 rather than going public; unset in development it is open so tests can run.
 
-> **PGlite is single-process.** Stop the dev server before running `npm run db:seed`,
-> `npm run eval`, or the cron scripts locally, or use a real Postgres.
+> **PGlite is single-process, one process per directory.** Stop the dev server before
+> running `npm run db:seed`, `npm run eval`, or the cron scripts locally, or use a real
+> Postgres.
+>
+> To run the UI and a long job at the same time, give them separate databases. The
+> `:ui` scripts do this for you, and use `cross-env` because a Windows `cmd` shell
+> silently ignores a `VAR=value command` prefix — which is exactly how a stray dev
+> server once opened the database an eval was using:
+>
+> ```bash
+> npm run seed:ui     # seed the UI database
+> npm run dev:ui      # http://localhost:3100 against .pglite-ui
+> npm run report:ui   # generate its daily report
+> ```
 
 ### Surfaces
 

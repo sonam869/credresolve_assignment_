@@ -17,7 +17,10 @@
     "bench": "tsx evals/benchmark.ts",
     "followups": "tsx scripts/run-followups.ts",
     "report": "tsx scripts/run-report.ts",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "dev:ui": "cross-env PGLITE_DIR=.pglite-ui next dev -p 3100",
+    "report:ui": "cross-env PGLITE_DIR=.pglite-ui tsx scripts/run-report.ts",
+    "seed:ui": "cross-env PGLITE_DIR=.pglite-ui tsx scripts/seed.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",
@@ -34,6 +37,7 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.7.1",
+    "cross-env": "^10.1.0",
     "drizzle-kit": "^0.31.11",
     "playwright": "^1.66.0",
     "postcss": "^8.5.35",

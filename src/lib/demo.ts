@@ -233,8 +233,11 @@ export async function seedHistoricalLeads() {
         costUsd: costUsd(config.models.chat, promptTokens, completionTokens).toFixed(8),
         latencyMs: 1400 + ((i * 137 + t * 211) % 2600),
         toolCalls: t === 0 ? ['get_programme'] : ['check_fee_policy'],
-        grounded: !(i === 5 && t === 1),
-        violation: i === 5 && t === 1 ? 'ungrounded_price' : null,
+        // One turn in the fixture shows the gate doing its job: the model drifted,
+        // the turn was corrected, and the reply that shipped was grounded. No
+        // unsourced figure is left standing in the seeded data.
+        grounded: true,
+        violation: null,
         repaired: i === 5 && t === 1,
         createdAt: new Date(createdAt.getTime() + t * 60_000),
       })
