@@ -5,9 +5,26 @@ pitches the right programme, handles objections under real commercial constraint
 books counselling sessions, follows up on its own, and generates a management report
 every day without anyone asking.
 
+Live: **https://algobridge-sales-agent.vercel.app** · operator console at `/ops`
+(HTTP Basic, password = `OPS_TOKEN`).
+
 Built for the FDE assignment (2026-27). The business is modelled on the Indian
 bootcamp market; **all customer data in this deployment is synthetic and no real
 person is ever contacted.**
+
+## Architecture
+
+![AlgoBridge architecture: customer chat and operator console enter the Next.js server, one agent turn runs retrieval, a dynamic prompt, a tool loop and deterministic bookkeeping, three enforcement gates check the reply in code, and a model adapter prefers Groq with Gemini as fallback. State lives in Postgres via Neon or embedded PGlite.](docs/architecture.svg)
+
+Read left to right: a message enters through the Next.js surface, one agent turn
+retrieves from the knowledge base, assembles a dynamic prompt, runs a bounded tool
+loop and then records what happened **outside** the model's control. Before the reply
+leaves, three gates check it in code — grounding, policy, escalation — because a rule
+that must never be broken cannot live in a prompt. The model adapter sits last so
+pacing, retries, fallback and cost accounting are uniform for every call.
+
+The source of truth for this diagram is `src/lib/agent/*`, `src/lib/llm.ts` and
+`src/db/schema.ts`; `docs/architecture.md` explains the reasoning behind each block.
 
 ## What it does
 

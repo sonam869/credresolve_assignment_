@@ -1,5 +1,7 @@
 # System architecture
 
+![Architecture: one agent turn, the enforcement gates that check it in code, the model adapter with its primary and fallback, and the state layer.](architecture.svg)
+
 ## Shape of the system
 
 ```mermaid

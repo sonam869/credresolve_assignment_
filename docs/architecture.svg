@@ -1,0 +1,209 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 900" width="1240" height="900" role="img" aria-labelledby="title desc">
+  <title id="title">AlgoBridge AI sales agent — architecture</title>
+  <desc id="desc">A customer message enters through the Next.js app, runs one agent turn (retrieval, prompt, tool loop, deterministic bookkeeping), passes three enforcement gates in code, and reaches a model adapter that prefers Groq and falls back to Gemini. State lives in Postgres (Neon in production, embedded PGlite locally). Operator surfaces and scheduled jobs sit beside the conversation path.</desc>
+
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#5a6a72"/>
+    </marker>
+    <marker id="arrow-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#b4541f"/>
+    </marker>
+    <style>
+      .bg { fill: #faf7f2; }
+      .lane { fill: #ffffff; stroke: #d8d2c6; stroke-width: 1.5; rx: 10; }
+      .lane-title { font: 600 13px/1.2 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; fill: #4a4038; letter-spacing: .06em; text-transform: uppercase; }
+      .box { fill: #fdfcfa; stroke: #cfc7b8; stroke-width: 1.5; }
+      .box-in { fill: #f4f1ea; stroke: #ddd5c6; stroke-width: 1; }
+      .gate { fill: #fdf3ec; stroke: #d9a273; stroke-width: 1.5; }
+      .data { fill: #eef3f4; stroke: #a8bcc2; stroke-width: 1.5; }
+      .ops { fill: #f5f2f7; stroke: #bfaec9; stroke-width: 1.5; }
+      .t { font: 500 13px/1.3 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; fill: #2f2a25; }
+      .t-b { font: 650 14px/1.3 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; fill: #201c18; }
+      .t-s { font: 400 12px/1.35 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; fill: #5d554c; }
+      .t-m { font: 500 12px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #3b4a4f; }
+      .note { font: 400 11.5px/1.35 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; fill: #6b6157; }
+      .wire { stroke: #5a6a72; stroke-width: 1.6; fill: none; marker-end: url(#arrow); }
+      .wire-a { stroke: #b4541f; stroke-width: 1.8; fill: none; marker-end: url(#arrow-accent); stroke-dasharray: 6 4; }
+    </style>
+  </defs>
+
+  <rect class="bg" x="0" y="0" width="1240" height="900"/>
+
+  <text x="44" y="46" class="t-b" style="font-size:22px">AlgoBridge — AI sales agent architecture</text>
+  <text x="44" y="70" class="t-s">One conversation turn, end to end. Hard constraints are enforced by gates in code, not by trusting the model.</text>
+
+  <!-- Lane 1: surfaces -->
+  <rect class="lane" x="32" y="96" width="236" height="300"/>
+  <text x="52" y="122" class="lane-title">Surfaces</text>
+
+  <rect class="box" x="52" y="138" width="196" height="74" rx="8"/>
+  <text x="68" y="162" class="t-b">Customer web chat</text>
+  <text x="68" y="182" class="t-s">React chat UI, stream-free</text>
+  <text x="68" y="199" class="t-m">/</text>
+
+  <rect class="ops" x="52" y="228" width="196" height="74" rx="8"/>
+  <text x="68" y="252" class="t-b">Operator console</text>
+  <text x="68" y="272" class="t-s">leads, funnel, reports, faults</text>
+  <text x="68" y="289" class="t-m">/ops · Basic auth</text>
+
+  <rect class="ops" x="52" y="318" width="196" height="62" rx="8"/>
+  <text x="68" y="342" class="t-b">Scheduled jobs</text>
+  <text x="68" y="362" class="t-s">follow-ups, daily report</text>
+
+  <!-- Lane 2: Next.js server -->
+  <rect class="lane" x="296" y="96" width="268" height="300"/>
+  <text x="316" y="122" class="lane-title">Next.js server</text>
+
+  <rect class="box" x="316" y="138" width="228" height="52" rx="8"/>
+  <text x="332" y="160" class="t-b">POST /api/chat</text>
+  <text x="332" y="179" class="t-m">conversation ownership checked</text>
+
+  <rect class="box" x="316" y="200" width="228" height="48" rx="8"/>
+  <text x="332" y="222" class="t-b">/api/cron/*</text>
+  <text x="332" y="240" class="t-m">Bearer CRON_SECRET</text>
+
+  <rect class="box" x="316" y="258" width="228" height="48" rx="8"/>
+  <text x="332" y="280" class="t-b">/api/metrics · /api/lead</text>
+  <text x="332" y="298" class="t-m">validated inputs, no SQL leakage</text>
+
+  <rect class="box-in" x="316" y="316" width="228" height="66" rx="8"/>
+  <text x="332" y="338" class="t">middleware.ts</text>
+  <text x="332" y="357" class="t-s">OPS_TOKEN over /ops + privileged APIs</text>
+  <text x="332" y="374" class="note">fails closed (503) in production</text>
+
+  <!-- Lane 3: agent turn -->
+  <rect class="lane" x="588" y="96" width="300" height="300"/>
+  <text x="608" y="122" class="lane-title">Agent turn (one message)</text>
+
+  <rect class="box" x="608" y="136" width="260" height="44" rx="8"/>
+  <text x="622" y="156" class="t-b">1 · Hybrid retrieval</text>
+  <text x="622" y="173" class="t-s">BM25 + trigram, money-aware tokens</text>
+
+  <rect class="box" x="608" y="188" width="260" height="44" rx="8"/>
+  <text x="622" y="208" class="t-b">2 · Dynamic system prompt</text>
+  <text x="622" y="225" class="t-s">stage, memory, retrieved chunks, faults</text>
+
+  <rect class="box" x="608" y="240" width="260" height="58" rx="8"/>
+  <text x="622" y="260" class="t-b">3 · Tool loop (max 4 rounds)</text>
+  <text x="622" y="277" class="t-s">11 tools: catalogue, fees, EMI, competitors,</text>
+  <text x="622" y="292" class="t-s">booking, consent, escalation</text>
+
+  <rect class="box" x="608" y="306" width="260" height="76" rx="8"/>
+  <text x="622" y="326" class="t-b">4 · Deterministic bookkeeping</text>
+  <text x="622" y="343" class="t-s">post-turn extraction (not a tool call):</text>
+  <text x="622" y="359" class="t-s">stage, disposition, objections, memory</text>
+  <text x="622" y="375" class="note">a busy model cannot forget to record why it lost</text>
+
+  <!-- Lane 4: model adapter -->
+  <rect class="lane" x="912" y="96" width="296" height="300"/>
+  <text x="932" y="122" class="lane-title">Model adapter (lib/llm)</text>
+
+  <rect class="box" x="932" y="136" width="256" height="52" rx="8"/>
+  <text x="946" y="156" class="t-b">Token-bucket pacer</text>
+  <text x="946" y="173" class="t-s">estimates, reconciles actual, caps waits</text>
+
+  <rect class="box" x="932" y="196" width="256" height="52" rx="8"/>
+  <text x="946" y="216" class="t-b">Retry policy</text>
+  <text x="946" y="233" class="t-s">5 attempts · fast-fail on daily quota</text>
+
+  <rect class="box" x="932" y="256" width="256" height="58" rx="8"/>
+  <text x="946" y="276" class="t-b">Primary — Groq gpt-oss-120b</text>
+  <text x="946" y="293" class="t-m">100 req/day free tier</text>
+  <text x="946" y="308" class="note">chat + tool calls</text>
+
+  <rect class="box" x="932" y="322" width="256" height="58" rx="8"/>
+  <text x="946" y="342" class="t-b">Fallback — Gemini 3.5 Flash-Lite</text>
+  <text x="946" y="359" class="t-m">signature-agnostic boundary</text>
+  <text x="946" y="374" class="note">judge runs cross-vendor, never self-grading</text>
+
+  <!-- Gates band -->
+  <rect class="lane" x="32" y="424" width="880" height="146" style="fill:#fffdfa; stroke:#e0cdb8"/>
+  <text x="52" y="450" class="lane-title" style="fill:#8a5a2b">Enforced in code — every turn, no model discretion</text>
+
+  <rect class="gate" x="52" y="466" width="204" height="84" rx="8"/>
+  <text x="66" y="488" class="t-b">Grounding gate</text>
+  <text x="66" y="507" class="t-s">every INR figure and percent must</text>
+  <text x="66" y="523" class="t-s">trace to a tool result or KB chunk</text>
+  <text x="66" y="540" class="note">customer-typed numbers do not count</text>
+
+  <rect class="gate" x="270" y="466" width="204" height="84" rx="8"/>
+  <text x="284" y="488" class="t-b">Policy gate</text>
+  <text x="284" y="507" class="t-s">discount over 10% ceiling, placement</text>
+  <text x="284" y="523" class="t-s">or salary guarantees, disparagement</text>
+  <text x="284" y="540" class="note">one repair, then the sentence is stripped</text>
+
+  <rect class="gate" x="488" y="466" width="204" height="84" rx="8"/>
+  <text x="502" y="488" class="t-b">Escalation gate</text>
+  <text x="502" y="507" class="t-s">refund, legal, payment issue, human</text>
+  <text x="502" y="523" class="t-s">request, over-ceiling discount ask</text>
+  <text x="502" y="540" class="note">handoff enforced even if the model forgets</text>
+
+  <rect class="gate" x="706" y="466" width="188" height="84" rx="8"/>
+  <text x="720" y="488" class="t-b">Consent + opt-out</text>
+  <text x="720" y="507" class="t-s">checked at send time, every channel</text>
+  <text x="720" y="523" class="t-s">opt-out is terminal and permanent</text>
+  <text x="720" y="540" class="note">cancels queued follow-ups</text>
+
+  <!-- Note about measurement -->
+  <rect class="lane" x="932" y="424" width="276" height="146" style="fill:#f7f6fa; stroke:#cfc6d8"/>
+  <text x="952" y="450" class="lane-title" style="fill:#6a5a7a">Measured, not asserted</text>
+  <text x="952" y="474" class="t-s">Playwright: 60 tests (5 live)</text>
+  <text x="952" y="494" class="t-s">Eval gate: 22 golden cases</text>
+  <text x="952" y="514" class="t-s">Fault injection: LLM, pricing, RAG, email</text>
+  <text x="952" y="534" class="t-s">Per-turn cost + latency recorded</text>
+  <text x="952" y="556" class="note">gate result and its failure are in</text>
+  <text x="952" y="570" class="note">docs/models-and-evaluation.md</text>
+
+  <!-- Data layer -->
+  <rect class="lane" x="32" y="598" width="1176" height="132" style="fill:#f8fbfb; stroke:#bdd0d5"/>
+  <text x="52" y="624" class="lane-title" style="fill:#43606a">State — Postgres, one schema, two drivers</text>
+
+  <rect class="data" x="52" y="640" width="248" height="72" rx="8"/>
+  <text x="66" y="662" class="t-b">Neon (production)</text>
+  <text x="66" y="681" class="t-s">pooled connection, sslmode=require</text>
+  <text x="66" y="698" class="t-m">DATABASE_URL set → Postgres</text>
+
+  <rect class="data" x="316" y="640" width="248" height="72" rx="8"/>
+  <text x="330" y="662" class="t-b">PGlite (local, tests, evals)</text>
+  <text x="330" y="681" class="t-s">embedded, one process per directory</text>
+  <text x="330" y="698" class="t-m">.pglite · .pglite-ui</text>
+
+  <rect class="data" x="580" y="640" width="288" height="72" rx="8"/>
+  <text x="594" y="662" class="t-b">16 tables</text>
+  <text x="594" y="681" class="t-s">leads, conversations, turns, events,</text>
+  <text x="594" y="698" class="t-s">follow-ups, kb_chunks, products, eval_cases</text>
+
+  <rect class="data" x="884" y="640" width="308" height="72" rx="8"/>
+  <text x="898" y="662" class="t-b">Seeded truth</text>
+  <text x="898" y="681" class="t-s">7 products · 3 competitors · 35 KB chunks</text>
+  <text x="898" y="698" class="t-s">22 eval cases · 18 synthetic leads</text>
+
+  <!-- Wires -->
+  <path class="wire" d="M 248 175 L 316 164"/>
+  <path class="wire" d="M 248 265 L 316 280"/>
+  <path class="wire" d="M 248 349 L 316 232"/>
+  <path class="wire" d="M 544 164 L 608 158"/>
+  <path class="wire" d="M 544 282 L 608 268"/>
+  <path class="wire" d="M 888 160 L 932 162"/>
+  <path class="wire" d="M 888 264 L 932 285"/>
+  <path class="wire-a" d="M 888 272 L 932 350"/>
+  <path class="wire" d="M 1180 162 C 1210 300, 1210 400, 1180 500" style="marker-end:none"/>
+  <path class="wire" d="M 268 660 L 316 676" style="marker-end:none"/>
+  <path class="wire" d="M 564 676 L 580 676" style="marker-end:none"/>
+  <path class="wire" d="M 868 676 L 884 676" style="marker-end:none"/>
+  <path class="wire" d="M 736 382 L 736 424"/>
+  <path class="wire" d="M 736 570 L 736 640"/>
+
+  <!-- Footer -->
+  <text x="44" y="772" class="note">Synthetic data only. The agent never contacts a real customer. All non-market figures in this system are either measured or explicitly labelled as an assumption.</text>
+  <text x="44" y="794" class="note">Source of truth: src/lib/agent/* (engine, tools, grounding, policy, escalation, extract), src/lib/llm.ts, src/db/schema.ts.</text>
+
+  <!-- Legend -->
+  <rect class="box" x="900" y="762" width="16" height="16" rx="3" style="fill:#fdfcfa; stroke:#cfc7b8"/>
+  <text x="924" y="775" class="note">code path</text>
+  <rect class="gate" x="1004" y="762" width="16" height="16" rx="3"/>
+  <text x="1028" y="775" class="note">enforcement</text>
+  <rect class="data" x="1124" y="762" width="16" height="16" rx="3"/>
+  <text x="1148" y="775" class="note">state</text>
+</svg>
